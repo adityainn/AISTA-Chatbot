@@ -1,8 +1,16 @@
 "use client";
 
 import * as React from "react";
-import { AlertTriangle, Database, Eye, ShieldCheck, Trash2 } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  Database,
+  Eye,
+  ShieldCheck,
+  Trash2,
+} from "lucide-react";
 import { useRouter } from "next/navigation";
+import { useAuth } from "@/components/auth/auth-provider";
 import { ThemeToggle } from "@/components/theme/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
@@ -14,6 +22,7 @@ import { useWorkspaceStore } from "@/stores/workspace-store";
 
 export function SettingsModal() {
   const router = useRouter();
+  const { user, supabaseConfigured } = useAuth();
   const [confirmClear, setConfirmClear] = React.useState(false);
   const [confirmClearCreations, setConfirmClearCreations] =
     React.useState(false);
@@ -85,9 +94,25 @@ export function SettingsModal() {
 
         {/* Server Readiness (Non-secret booleans only) */}
         <div className="border-t border-border/70 pt-4">
-          <div className="flex items-center gap-2 font-medium text-foreground">
-            <ShieldCheck className="size-4 text-brand-accent" aria-hidden="true" />
-            <span>Server Provider Readiness</span>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-medium text-foreground">
+              <ShieldCheck className="size-4 text-brand-accent" aria-hidden="true" />
+              <span>Infrastructure &amp; Cloud Readiness</span>
+            </div>
+            {supabaseConfigured ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  handleClose();
+                  router.push(user ? "/settings" : "/login");
+                }}
+              >
+                <span>{user ? "Account & Quotas" : "Sign in"}</span>
+                <ArrowUpRight className="size-3.5" aria-hidden="true" />
+              </Button>
+            ) : null}
           </div>
           <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
             <div className="rounded-lg border border-border bg-surface-main px-3 py-2 text-xs">
@@ -102,6 +127,24 @@ export function SettingsModal() {
                 {readiness.cloudflareImageConfigured
                   ? "Credentials detected"
                   : "Pending credentials"}
+              </p>
+            </div>
+            <div className="rounded-lg border border-border bg-surface-main px-3 py-2 text-xs">
+              <p className="text-muted-foreground">Supabase Auth &amp; Cloud</p>
+              <p className="mt-0.5 font-medium text-foreground">
+                {readiness.supabaseConfigured
+                  ? user
+                    ? "Signed in"
+                    : "Configured (Guest)"
+                  : "Pending keys"}
+              </p>
+            </div>
+            <div className="rounded-lg border border-border bg-surface-main px-3 py-2 text-xs">
+              <p className="text-muted-foreground">Upstash Redis Quotas</p>
+              <p className="mt-0.5 font-medium text-foreground">
+                {readiness.upstashConfigured
+                  ? "Distributed active"
+                  : "Local dev fallback"}
               </p>
             </div>
           </div>
@@ -140,14 +183,17 @@ export function SettingsModal() {
             <div>
               <div className="flex items-center gap-1.5 font-medium text-foreground">
                 <Database className="size-4 text-brand-accent" aria-hidden="true" />
-                <span>Local IndexedDB History</span>
+                <span>
+                  {user ? "Cloud Synced History" : "Local IndexedDB History"}
+                </span>
               </div>
               <p className="mt-0.5 text-xs text-muted-foreground">
                 {threads.length} saved{" "}
                 {threads.length === 1 ? "conversation" : "conversations"} and{" "}
                 {creations.length}{" "}
                 {creations.length === 1 ? "creation" : "creations"} stored
-                locally on this device. No API keys are stored in the browser.
+                {user ? " in your private cloud account." : " locally on this device."}{" "}
+                No API keys are stored in the browser.
               </p>
             </div>
 
