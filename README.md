@@ -77,6 +77,28 @@ npm run build
 npm run test:e2e
 ```
 
+## Application Screenshots
+
+The screenshots below were captured live from `http://localhost:3000` using Playwright Chromium with **zero mocked or fabricated AI outputs**. Full figure captions and technical notes are tracked in [docs/demo/SCREENSHOT_INDEX.md](./docs/demo/SCREENSHOT_INDEX.md).
+
+### Welcome Workspace — Dark Theme (`1440 × 900`)
+
+![AISTA Homepage Dark Theme](docs/demo/screenshots/01-homepage-dark.png)
+
+### Welcome Workspace — Light Theme (`1440 × 900`)
+
+![AISTA Homepage Light Theme](docs/demo/screenshots/02-homepage-light.png)
+
+### Dedicated AI Images Workspace (`/images`, `1440 × 900`)
+
+![AISTA AI Images Workspace](docs/demo/screenshots/10-ai-images-workspace.png)
+
+### Responsive Mobile Interface (`390 × 844`)
+
+![AISTA Responsive Mobile Workspace](docs/demo/screenshots/13-mobile-interface.png)
+
+> **Live Provider Screenshots Status:** Interactive live-output captures (`03-ai-conversation.png` through `09-multimodal-conversation.png`, `11-my-creations-gallery.png`, `12-conversation-history.png`, and `14-image-preview.png`) are skipped here because `.env.local` provider credentials (`GROQ_API_KEY`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`) are not yet populated in the local environment. See [docs/demo/SCREENSHOT_INDEX.md](./docs/demo/SCREENSHOT_INDEX.md) for the full 14-figure checklist.
+
 ## Documentation
 
 - [AGENTS.md](./AGENTS.md) — Permanent engineering directives and security boundaries
@@ -88,4 +110,5 @@ npm run test:e2e
 - [docs/ROADMAP.md](./docs/ROADMAP.md) — Milestones A–E plan
 - [docs/PROJECT_STATUS.md](./docs/PROJECT_STATUS.md) — Verified milestone progress
 - [docs/demo/DEMO_GUIDE.md](./docs/demo/DEMO_GUIDE.md) — Project demonstration guide and setup walkthrough
+- [docs/demo/SCREENSHOT_INDEX.md](./docs/demo/SCREENSHOT_INDEX.md) — 14-figure screenshot catalogue and capture status
 - [CHANGELOG.md](./CHANGELOG.md) — Release and milestone log

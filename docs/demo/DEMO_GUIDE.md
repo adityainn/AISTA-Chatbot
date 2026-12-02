@@ -139,18 +139,14 @@ Browser IndexedDB v2 (`aista_workspace`: threads, drafts, thread_images, creatio
 
 ## 13. Screenshot References (`docs/demo/screenshots/`)
 
-### Captured Live UI Screenshots (No Mocked AI Data)
-- `docs/demo/screenshots/01-home-dark-mode.png` — AISTA home page in dark mode (`1440×900`)
-- `docs/demo/screenshots/02-home-light-mode.png` — AISTA home page in light mode (`1440×900`)
-- `docs/demo/screenshots/12-mobile-responsive-home.png` — Responsive mobile home interface (`390×844`)
+See [`docs/demo/SCREENSHOT_INDEX.md`](./SCREENSHOT_INDEX.md) for the complete 14-figure report index, captions, technologies, and verification status.
 
-### Remaining Live Screenshots (Capture After Adding `.env.local` Credentials)
-- `03-real-ai-conversation.png` — Live streamed Groq Q&A
-- `04-code-cpp-binary-search.png` — C++ binary search response with syntax highlighting
-- `05-math-quadratic-formula.png` — Quadratic formula response with KaTeX rendering
-- `06-multi-turn-conversation.png` — Multi-turn follow-up (`linear search vs binary search`)
-- `07-image-generation-progress.png` — Active image generation status card
-- `08-real-inline-generated-image.png` — Live Cloudflare image rendered inside chat
-- `09-ai-images-workspace.png` — `/images` studio populated with a real generated output
-- `10-my-creations-gallery.png` — `/creations` masonry gallery populated with real generated images
-- `11-conversation-history.png` — Sidebar populated with real saved conversations
+### Captured Live UI Screenshots (Zero Mocked AI Data)
+- [`docs/demo/screenshots/01-homepage-dark.png`](./screenshots/01-homepage-dark.png) — AISTA welcome screen with expanded sidebar in default dark theme (`1440×900`)
+- [`docs/demo/screenshots/02-homepage-light.png`](./screenshots/02-homepage-light.png) — AISTA welcome screen in warm off-white light theme (`1440×900`)
+- [`docs/demo/screenshots/10-ai-images-workspace.png`](./screenshots/10-ai-images-workspace.png) — Dedicated `/images` studio interface (`1440×900`)
+- [`docs/demo/screenshots/13-mobile-interface.png`](./screenshots/13-mobile-interface.png) — Responsive mobile workspace (`390×844` viewport, `@2x`)
+
+### Pending Live Provider Screenshots (Blocked Until `.env.local` Is Configured)
+- **Groq Conversation Figures (`03`–`06`, `12`):** `03-ai-conversation.png`, `04-code-generation.png`, `05-context-awareness.png`, `06-mathematical-reasoning.png`, and `12-conversation-history.png` require `GROQ_API_KEY`.
+- **Cloudflare Image & Multimodal Figures (`07`–`09`, `11`, `14`):** `07-image-generation-progress.png`, `08-generated-image.png`, `09-multimodal-conversation.png`, `11-my-creations-gallery.png`, and `14-image-preview.png` require `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` (plus `GROQ_API_KEY` for `09`).
