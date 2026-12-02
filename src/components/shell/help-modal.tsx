@@ -21,7 +21,7 @@ export function HelpModal() {
       open={open}
       onClose={() => setOpen(false)}
       title="Help & Platform Overview"
-      description="Keyboard shortcuts and current Milestone C capabilities."
+      description="Keyboard shortcuts and active platform architecture overview."
     >
       <div className="space-y-5 text-sm">
         <div>
@@ -47,7 +47,7 @@ export function HelpModal() {
         <div className="border-t border-border/70 pt-4">
           <div className="flex items-center gap-2 font-medium text-foreground">
             <Sparkles className="size-4 text-brand-accent" aria-hidden="true" />
-            <span>Multimodal Engine (Milestone D)</span>
+            <span>Multimodal AI Engine</span>
           </div>
           <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
             Real-time Groq conversational streaming (

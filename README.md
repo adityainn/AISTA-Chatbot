@@ -6,7 +6,32 @@ AISTA is a minimalist, high-speed multimodal AI platform built with Next.js App 
 
 > **Current Status:** **Milestone E — Engineering Audit, Optimization & MVP Readiness** is complete on the local codebase (verified across ESLint, strict TypeScript, 9 Vitest suites, production Next.js build, security/XSS/rate-limit audits, and 9 Chromium Playwright checks across 6 responsive viewports). **Live Groq and Cloudflare provider verification remains gated until `.env.local` credentials (`GROQ_API_KEY`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`) are configured.**
 
-## Implemented Capabilities (Milestones A–D)
+## Technology Stack
+
+- **Framework & UI:** Next.js `16.4.6` (App Router, Turbopack), React `19.3.0`, TypeScript `5` (`strict: true`), Tailwind CSS `4.3.3`, `shadcn/ui`, `lucide-react`, `next-themes`
+- **AI & Multimodal Orchestration:** Vercel AI SDK (`ai`, `@ai-sdk/react`, `@ai-sdk/groq`), Groq (`openai/gpt-oss-120b`, `openai/gpt-oss-20b`), Cloudflare Workers AI REST API (`@cf/black-forest-labs/flux-1-schnell`, `@cf/leonardo/lucid-origin`), `zod`
+- **Rendering & State:** `react-markdown`, `remark-gfm`, `remark-math`, `rehype-katex`, `katex`, `shiki`, `zustand`
+- **Local Persistence & Testing:** Browser IndexedDB v2 (`Blobs` + `URL.createObjectURL`), ESLint `9`, Vitest `5.1.2`, `fake-indexeddb`, Playwright `1.65.2`
+
+## Architecture Overview
+
+AISTA is structured as a strict modular monolith separating browser UI, server route handlers, multimodal orchestration, provider adapters, security boundaries, and local storage:
+
+```text
+Browser UI (src/app/, src/components/, src/stores/)
+  ├── Responsive 3-area shell, WelcomeScreen, ActiveChatSession, GeneratedImageMessage
+  ├── /images (Create with AISTA studio) & /creations (searchable masonry gallery)
+  └── Client IndexedDB v2 Persistence (threads, drafts, thread_images Blobs, creations Blobs)
+          │
+          ▼  (DefaultChatTransport & src/lib/ai/multimodal-client.ts)
+Next.js Route Handlers (Server-Only: src/app/api/)
+  ├── POST /api/intent        -> MultimodalIntentRouter (40 RPM limit)
+  ├── POST /api/chat          -> GroqChatAdapter via Vercel AI SDK (20 RPM, 3 concurrent)
+  ├── POST /api/images        -> CloudflareImageAdapter + magic-byte validation (10 RPM, 25/day cap)
+  └── GET  /api/health/models -> Non-secret model readiness & local quota status
+```
+
+## Implemented Features (Milestones A–E)
 
 - **Real-Time Streaming Chat Backend (`/api/chat` & `/api/health/models`):**
   - Powered by Vercel AI SDK (`ai`, `@ai-sdk/react`, `@ai-sdk/groq`) via `GroqChatAdapter` using `streamText` + `toUIMessageStreamResponse()`.
@@ -62,4 +87,5 @@ npm run test:e2e
 - [docs/SECURITY.md](./docs/SECURITY.md) — Key isolation, image validation, quota guards, public guard
 - [docs/ROADMAP.md](./docs/ROADMAP.md) — Milestones A–E plan
 - [docs/PROJECT_STATUS.md](./docs/PROJECT_STATUS.md) — Verified milestone progress
+- [docs/demo/DEMO_GUIDE.md](./docs/demo/DEMO_GUIDE.md) — Project demonstration guide and setup walkthrough
 - [CHANGELOG.md](./CHANGELOG.md) — Release and milestone log
