@@ -125,16 +125,23 @@ const markdownComponents: Components = {
   },
 };
 
-export function MarkdownRenderer({ content }: { content: string }) {
+const REMARK_PLUGINS = [remarkGfm, remarkMath];
+const REHYPE_PLUGINS = [rehypeKatex];
+
+export const MarkdownRenderer = React.memo(function MarkdownRenderer({
+  content,
+}: {
+  content: string;
+}) {
   return (
     <div className="min-w-0 break-words">
       <Markdown
-        remarkPlugins={[remarkGfm, remarkMath]}
-        rehypePlugins={[rehypeKatex]}
+        remarkPlugins={REMARK_PLUGINS}
+        rehypePlugins={REHYPE_PLUGINS}
         components={markdownComponents}
       >
         {content}
       </Markdown>
     </div>
   );
-}
+});

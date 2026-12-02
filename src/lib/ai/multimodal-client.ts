@@ -2,6 +2,7 @@ import type { SanitizedClientError } from "@/lib/ai/errors";
 import type { IntentClassificationResult } from "@/lib/ai/router/types";
 import { extractMessagePlainText } from "@/lib/persistence/thread-helpers";
 import type {
+  DailyImageLocalUsage,
   ImageAspectRatio,
   ImagePart,
   ImageStylePreset,
@@ -25,6 +26,7 @@ export interface GenerateImageApiResponse {
   seed?: number;
   durationMs: number;
   estimatedNeurons: number;
+  dailyImageLocalUsage?: DailyImageLocalUsage;
   createdAt: string;
 }
 

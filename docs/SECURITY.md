@@ -23,7 +23,8 @@
 ## 3. Rate Limiting & Quota Protections
 
 - Chat endpoints enforce per-client RPM limits (`AISTA_RATE_LIMIT_RPM`, default `20`) and `3` concurrent streams (`SlidingWindowRateLimiter`).
-- `POST /api/images` enforces `CLOUDFLARE_MAX_IMAGE_RPM` (default `10/min`), `2` concurrent image generations per client, and `LocalDailyImageQuotaTracker` (`CLOUDFLARE_DAILY_IMAGE_CAP`, default `25/day` per local process UTC day).
+- `POST /api/intent` enforces `40 RPM` and `4` concurrent routing checks per client via `SlidingWindowRateLimiter` (which also prunes expired IP keys when cardinality exceeds `500`).
+- `POST /api/images` enforces `CLOUDFLARE_MAX_IMAGE_RPM` (default `10/min`), `2` concurrent image generations per client, and `LocalDailyImageQuotaTracker` (`CLOUDFLARE_DAILY_IMAGE_CAP`, default `25/day` per local process UTC day), rolling back local consumption on `INVALID_INPUT`, `MISSING_CREDENTIALS`, or `INVALID_CREDENTIALS`.
 - **Important Deployment Limitation:** Both `SlidingWindowRateLimiter` and `LocalDailyImageQuotaTracker` are **in-memory single-process guards for local development only** (counters reset on restart and are not shared across serverless instances or Cloudflare Workers AI's remote dashboard). Distributed rate limiting/quotas and user authentication are required before enabling `AISTA_ENABLE_PUBLIC_AI=true`.
 
 ## 4. Untrusted Content Rendering

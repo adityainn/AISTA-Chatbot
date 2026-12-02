@@ -15,14 +15,18 @@ import { useWorkspaceStore } from "@/stores/workspace-store";
 export function SettingsModal() {
   const router = useRouter();
   const [confirmClear, setConfirmClear] = React.useState(false);
+  const [confirmClearCreations, setConfirmClearCreations] =
+    React.useState(false);
 
   const open = useWorkspaceStore((s) => s.settingsOpen);
   const setOpen = useWorkspaceStore((s) => s.setSettingsOpen);
   const selectedModelId = useWorkspaceStore((s) => s.selectedModelId);
   const setSelectedModelId = useWorkspaceStore((s) => s.setSelectedModelId);
   const threads = useWorkspaceStore((s) => s.threads);
+  const creations = useWorkspaceStore((s) => s.creations);
   const readiness = useWorkspaceStore((s) => s.readiness);
   const clearAllConversations = useWorkspaceStore((s) => s.clearAllConversations);
+  const clearAllCreations = useWorkspaceStore((s) => s.clearAllCreations);
   const setViewingFixture = useWorkspaceStore((s) => s.setViewingFixture);
 
   const configuredModels = getConfiguredChatModels(readiness);
@@ -31,6 +35,7 @@ export function SettingsModal() {
 
   const handleClose = () => {
     setConfirmClear(false);
+    setConfirmClearCreations(false);
     setOpen(false);
   };
 
@@ -130,7 +135,7 @@ export function SettingsModal() {
         </div>
 
         {/* Local Storage Management */}
-        <div className="border-t border-border/70 pt-4">
+        <div className="space-y-3 border-t border-border/70 pt-4">
           <div className="flex items-center justify-between gap-3">
             <div>
               <div className="flex items-center gap-1.5 font-medium text-foreground">
@@ -139,7 +144,9 @@ export function SettingsModal() {
               </div>
               <p className="mt-0.5 text-xs text-muted-foreground">
                 {threads.length} saved{" "}
-                {threads.length === 1 ? "conversation" : "conversations"} stored
+                {threads.length === 1 ? "conversation" : "conversations"} and{" "}
+                {creations.length}{" "}
+                {creations.length === 1 ? "creation" : "creations"} stored
                 locally on this device. No API keys are stored in the browser.
               </p>
             </div>
@@ -169,6 +176,45 @@ export function SettingsModal() {
                   onClick={() => {
                     void clearAllConversations();
                     setConfirmClear(false);
+                  }}
+                >
+                  <AlertTriangle className="size-3.5" aria-hidden="true" />
+                  <span>Confirm</span>
+                </Button>
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-border/70 bg-surface-main px-3 py-2">
+            <p className="text-xs text-muted-foreground">
+              My Creations gallery assets persist independently from
+              conversations.
+            </p>
+            {!confirmClearCreations ? (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={creations.length === 0}
+                onClick={() => setConfirmClearCreations(true)}
+              >
+                <Trash2 className="size-3.5" aria-hidden="true" />
+                <span>Clear creations</span>
+              </Button>
+            ) : (
+              <div className="flex items-center gap-1.5">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setConfirmClearCreations(false)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => {
+                    void clearAllCreations();
+                    setConfirmClearCreations(false);
                   }}
                 >
                   <AlertTriangle className="size-3.5" aria-hidden="true" />

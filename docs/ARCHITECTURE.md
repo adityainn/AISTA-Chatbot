@@ -8,20 +8,20 @@ AISTA separates browser UI, HTTP boundaries, multimodal orchestration, providers
 Browser UI (Client Components)
   ├── ThemeProvider / ThemeToggle
   ├── Layout Shell (WorkspaceShell, AppSidebar, RightPanel, Modals)
-  ├── Chat Workspace (WelcomeScreen, ActiveChatSession, GeneratedImageMessage, ImageLightbox)
-  ├── Lazy DynamicCodeBlock (shiki/bundle/web codeToTokens via next/dynamic)
+  ├── Chat Workspace (WelcomeScreen, ActiveChatSession, memoized MessageItem, GeneratedImageMessage, ImageLightbox)
+  ├── Lazy DynamicCodeBlock (shiki/bundle/web codeToTokens via next/dynamic + bounded token cache)
   └── AI Images Studio & MasonryGallery (/images, /creations, /explore, /library)
           │
           ▼  (multimodal-client.ts & DefaultChatTransport)
 Next.js App Router Route Handlers (Server-Only)
-  ├── POST /api/intent        (MultimodalIntentRouter: chat | image_generation | clarify)
+  ├── POST /api/intent        (MultimodalIntentRouter + 40 RPM limiter)
   ├── POST /api/chat          (Vercel AI SDK streamText + toUIMessageStreamResponse)
   ├── POST /api/images        (CloudflareImageAdapter + strict image signature validator)
   └── GET  /api/health/models (Dynamic non-secret readiness & quota status via connection())
           │
           ▼
 AI Orchestration, Persistence & Security Layer (src/lib/)
-  ├── Security Guards, Image Safety & Rate Limiters (src/lib/security/)
+  ├── Security Guards, Shared Route Helpers, Image Safety & Rate Limiters (src/lib/security/)
   ├── AISTA System Intelligence (src/lib/ai/prompts/system-prompt.ts)
   ├── Chronological Context Budget Manager (src/lib/ai/context/context-manager.ts)
   ├── Model & Style Registry (src/lib/ai/registry/models.ts)

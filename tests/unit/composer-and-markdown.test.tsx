@@ -82,4 +82,18 @@ Inline math: $O(\\log n)$
     expect(safeLink).toHaveAttribute("href", "https://example.com");
     expect(screen.queryByRole("link", { name: "Unsafe" })).toBeNull();
   });
+
+  it("strips raw HTML script, img onerror, and data: URI vectors", () => {
+    const xssPayload = [
+      `# Security Check`,
+      `<script>window.__xssExecuted = true;</script>`,
+      `<img src="x" onerror="window.__xssExecuted = true" />`,
+      `[Data link](data:text/html,<script>alert(1)</script>)`,
+    ].join("\n\n");
+
+    const { container } = render(<MarkdownRenderer content={xssPayload} />);
+    expect(container.querySelector("script")).toBeNull();
+    expect(container.querySelector("img")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Data link" })).toBeNull();
+  });
 });

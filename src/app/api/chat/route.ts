@@ -1,7 +1,7 @@
 import { convertToModelMessages, type UIMessage } from "ai";
 import { getServerEnv, getProviderReadiness } from "@/lib/ai/config";
 import { prepareConversationContext } from "@/lib/ai/context/context-manager";
-import { ProviderError, sanitizeErrorForClient } from "@/lib/ai/errors";
+import { ProviderError } from "@/lib/ai/errors";
 import { buildAistaSystemPrompt } from "@/lib/ai/prompts/system-prompt";
 import { groqChatAdapter } from "@/lib/ai/providers/chat/groq.adapter";
 import type { ChatTurnMessage } from "@/lib/ai/providers/chat/types";
@@ -9,54 +9,20 @@ import { resolveAllowlistedChatModel } from "@/lib/ai/registry/models";
 import {
   assertAiEndpointAuthorized,
   getClientRateLimitKey,
-  SECURITY_LIMITS,
   uiChatRequestSchema,
 } from "@/lib/security/guards";
 import {
-  defaultChatRateLimiter,
-  SlidingWindowRateLimiter,
-} from "@/lib/security/rate-limiter";
+  buildErrorJsonResponse,
+  createConfigurableRateLimiter,
+  parseValidatedJsonBody,
+} from "@/lib/security/route-helpers";
 
 export const maxDuration = 120;
 
-let configuredRpm = 20;
-let runtimeLimiter = defaultChatRateLimiter;
-
-function getRateLimiter(maxRequestsPerMin: number): SlidingWindowRateLimiter {
-  if (configuredRpm !== maxRequestsPerMin) {
-    configuredRpm = maxRequestsPerMin;
-    runtimeLimiter = new SlidingWindowRateLimiter({
-      windowMs: 60_000,
-      maxRequests: maxRequestsPerMin,
-      maxConcurrentStreams: 3,
-    });
-  }
-  return runtimeLimiter;
-}
-
-function errorJsonResponse(error: unknown): Response {
-  const normalized =
-    error instanceof ProviderError
-      ? error
-      : new ProviderError({
-          code: "INTERNAL_ERROR",
-          message: "Unable to process chat request.",
-        });
-
-  const payload = sanitizeErrorForClient(normalized);
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    "Cache-Control": "no-store",
-  };
-  if (normalized.retryAfterSeconds) {
-    headers["Retry-After"] = String(normalized.retryAfterSeconds);
-  }
-
-  return new Response(JSON.stringify(payload), {
-    status: normalized.statusCode,
-    headers,
-  });
-}
+const getRateLimiter = createConfigurableRateLimiter({
+  defaultRpm: 20,
+  maxConcurrentStreams: 3,
+});
 
 function extractTextFromUiMessage(message: {
   role: "user" | "assistant" | "system";
@@ -81,44 +47,19 @@ export async function POST(req: Request): Promise<Response> {
   try {
     assertAiEndpointAuthorized(req);
 
-    const rawBody = await req.text();
-    if (Buffer.byteLength(rawBody, "utf8") > SECURITY_LIMITS.maxJsonBodyBytes) {
-      throw new ProviderError({
-        code: "INVALID_INPUT",
-        statusCode: 413,
-        message: "Request payload exceeds the 128 KB size limit.",
-        retryable: false,
-      });
-    }
+    const validatedData = await parseValidatedJsonBody(req, uiChatRequestSchema, {
+      sizeErrorMessage: "Request payload exceeds the 128 KB size limit.",
+      invalidShapeMessage: "Invalid chat request structure or message length.",
+    });
 
-    let parsedJson: unknown;
-    try {
-      parsedJson = JSON.parse(rawBody);
-    } catch {
-      throw new ProviderError({
-        code: "INVALID_INPUT",
-        message: "Request body must be valid JSON.",
-        retryable: false,
-      });
-    }
-
-    const validated = uiChatRequestSchema.safeParse(parsedJson);
-    if (!validated.success) {
-      throw new ProviderError({
-        code: "INVALID_INPUT",
-        message: "Invalid chat request structure or message length.",
-        retryable: false,
-      });
-    }
-
-    const { messages, modelId, explicitImageMode } = validated.data;
+    const { messages, modelId, explicitImageMode } = validatedData;
 
     // Never forward explicit image generation requests to Groq chat models.
     if (explicitImageMode) {
       throw new ProviderError({
         code: "UNSUPPORTED_CAPABILITY",
         message:
-          "Image generation mode is selected, but the image engine (Cloudflare Workers AI) activates in Milestone D. Turn off Image mode for conversational chat.",
+          "Image generation requests must be routed to /api/images rather than /api/chat.",
         retryable: false,
       });
     }
@@ -233,14 +174,6 @@ export async function POST(req: Request): Promise<Response> {
     });
   } catch (error) {
     releaseSlot();
-    if (error instanceof ProviderError) {
-      return errorJsonResponse(error);
-    }
-    return errorJsonResponse(
-      new ProviderError({
-        code: "INTERNAL_ERROR",
-        message: "Unable to complete chat request.",
-      })
-    );
+    return buildErrorJsonResponse(error, "Unable to complete chat request.");
   }
 }

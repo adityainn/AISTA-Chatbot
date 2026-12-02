@@ -2,6 +2,17 @@
 
 All notable milestone changes to AISTA are documented in this file.
 
+## [0.5.0] - 2026-12-02 (Milestone E — Engineering Audit, Optimization & MVP Readiness)
+
+### Added & Refined
+- Extracted shared bounded JSON parser, error responder, and configurable rate-limiter factory in `src/lib/security/route-helpers.ts`, eliminating duplication across `/api/chat`, `/api/images`, and `/api/intent`.
+- Added sliding-window rate limiting (`40 RPM`, `4` concurrent checks) to `POST /api/intent` and stale key pruning (`> 500` keys) in `SlidingWindowRateLimiter`.
+- Fixed stale Milestone C/D text on `POST /api/chat` (`explicitImageMode`), expanded `localDailyImageQuota` rollback on `MISSING_CREDENTIALS`/`INVALID_CREDENTIALS`/`INVALID_INPUT`, and synced live `dailyImageLocalUsage` counts back to UI stores after image generation.
+- Optimized streaming performance: static module-level `remark`/`rehype` plugin arrays and `React.memo` on `MarkdownRenderer` and `MessageItem` with stable `useCallback` handler identity; bounded FIFO highlight token cache (`40` entries) and `80ms` debounce in `CodeBlock` with copy timer cleanup.
+- Refined chat scroll UX with manual-scroll awareness (`scrollContainerRef`) and dynamic `Jump to latest` floating action positioned relative to the composer, synchronous duplicate-submit locks (`submittingLockRef`), and explicit `<h1 className="sr-only">` heading landmarks on active threads.
+- Normalized IndexedDB `QuotaExceededError` cleanly in `workspace-db.ts` and added independent `Clear My Creations` management to `SettingsModal`.
+- Verified security, XSS vectors, rate limits, 6 responsive viewports (`1920px` down to `390px`), keyboard shortcuts, network disconnection recovery, and production build benchmarks via `tests/unit/milestone-e-audit.test.ts` and `tests/e2e/milestone-e.spec.ts`.
+
 ## [0.4.0] - 2026-12-02 (Milestone D — Real AI Image Generation and Multimodal Intelligence)
 
 ### Added

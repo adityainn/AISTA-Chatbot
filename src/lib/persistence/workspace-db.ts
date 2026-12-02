@@ -102,6 +102,25 @@ export function openWorkspaceDb(): Promise<IDBDatabase> {
   });
 }
 
+function normalizeIndexedDbError(
+  storeName: WorkspaceStoreName,
+  fallbackMessage: string,
+  error: unknown
+): PersistenceError {
+  if (
+    error &&
+    typeof error === "object" &&
+    "name" in error &&
+    (error as { name?: unknown }).name === "QuotaExceededError"
+  ) {
+    return new PersistenceError(
+      "Browser storage quota exceeded. Remove older conversations or creations in Settings or My Creations to free space.",
+      error
+    );
+  }
+  return new PersistenceError(`${fallbackMessage} (${storeName}).`, error);
+}
+
 export async function runWorkspaceTransaction<T>(
   storeName: WorkspaceStoreName,
   mode: IDBTransactionMode,
@@ -124,8 +143,9 @@ export async function runWorkspaceTransaction<T>(
 
       request.onerror = () => {
         reject(
-          new PersistenceError(
-            `IndexedDB operation failed on ${storeName}.`,
+          normalizeIndexedDbError(
+            storeName,
+            "IndexedDB operation failed",
             request.error
           )
         );
@@ -143,8 +163,9 @@ export async function runWorkspaceTransaction<T>(
       tx.onerror = () => {
         db.close();
         reject(
-          new PersistenceError(
-            `IndexedDB transaction failed on ${storeName}.`,
+          normalizeIndexedDbError(
+            storeName,
+            "IndexedDB transaction failed",
             tx.error
           )
         );
@@ -153,8 +174,9 @@ export async function runWorkspaceTransaction<T>(
       tx.onabort = () => {
         db.close();
         reject(
-          new PersistenceError(
-            `IndexedDB transaction aborted on ${storeName}.`,
+          normalizeIndexedDbError(
+            storeName,
+            "IndexedDB transaction aborted",
             tx.error
           )
         );
@@ -162,8 +184,9 @@ export async function runWorkspaceTransaction<T>(
     } catch (error) {
       db.close();
       reject(
-        new PersistenceError(
-          `Unexpected IndexedDB failure on ${storeName}.`,
+        normalizeIndexedDbError(
+          storeName,
+          "Unexpected IndexedDB failure",
           error
         )
       );

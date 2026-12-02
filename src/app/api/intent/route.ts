@@ -1,51 +1,68 @@
-import { ProviderError, sanitizeErrorForClient } from "@/lib/ai/errors";
+import { ProviderError } from "@/lib/ai/errors";
 import { multimodalIntentRouter } from "@/lib/ai/router/intent-router";
 import {
   assertAiEndpointAuthorized,
+  getClientRateLimitKey,
   intentRequestSchema,
-  SECURITY_LIMITS,
 } from "@/lib/security/guards";
+import {
+  buildErrorJsonResponse,
+  parseValidatedJsonBody,
+} from "@/lib/security/route-helpers";
+import { SlidingWindowRateLimiter } from "@/lib/security/rate-limiter";
+
+const intentRateLimiter = new SlidingWindowRateLimiter({
+  windowMs: 60_000,
+  maxRequests: 40,
+  maxConcurrentStreams: 4,
+});
 
 /**
  * Classifies multimodal intent (chat vs image_generation vs clarify).
- * Never bypasses downstream authorization or quota controls on /api/chat or /api/images.
+ * Enforces origin, authorization, payload bounds, and local rate limiting.
  */
 export async function POST(req: Request): Promise<Response> {
+  let releaseSlot: () => void = () => {};
+
   try {
     assertAiEndpointAuthorized(req);
 
-    const rawBody = await req.text();
-    if (Buffer.byteLength(rawBody, "utf8") > SECURITY_LIMITS.maxJsonBodyBytes) {
+    const validatedData = await parseValidatedJsonBody(
+      req,
+      intentRequestSchema,
+      {
+        sizeErrorMessage: "Intent request payload exceeds size limit.",
+        invalidShapeMessage: "Invalid intent classification payload.",
+      }
+    );
+
+    const clientKey = getClientRateLimitKey(req);
+    const rateCheck = await intentRateLimiter.check(clientKey);
+    if (!rateCheck.allowed) {
+      const retryAfterSeconds = Math.max(
+        1,
+        Math.ceil((rateCheck.resetAtMs - Date.now()) / 1000)
+      );
       throw new ProviderError({
-        code: "INVALID_INPUT",
-        statusCode: 413,
-        message: "Intent request payload exceeds size limit.",
-        retryable: false,
+        code: "RATE_LIMITED",
+        retryAfterSeconds,
+        message: `Local routing rate limit exceeded. Please wait ~${retryAfterSeconds}s.`,
+        retryable: true,
       });
     }
 
-    let parsedJson: unknown;
-    try {
-      parsedJson = JSON.parse(rawBody);
-    } catch {
+    const slot = intentRateLimiter.acquireConcurrentSlot(clientKey);
+    if (!slot.allowed) {
       throw new ProviderError({
-        code: "INVALID_INPUT",
-        message: "Request body must be valid JSON.",
-        retryable: false,
+        code: "RATE_LIMITED",
+        message: "Too many concurrent routing requests in progress.",
+        retryable: true,
       });
     }
-
-    const validated = intentRequestSchema.safeParse(parsedJson);
-    if (!validated.success) {
-      throw new ProviderError({
-        code: "INVALID_INPUT",
-        message: "Invalid intent classification payload.",
-        retryable: false,
-      });
-    }
+    releaseSlot = slot.release;
 
     const decision = await multimodalIntentRouter.classify(
-      validated.data,
+      validatedData,
       req.signal
     );
 
@@ -55,20 +72,8 @@ export async function POST(req: Request): Promise<Response> {
       },
     });
   } catch (error) {
-    const normalized =
-      error instanceof ProviderError
-        ? error
-        : new ProviderError({
-            code: "INTERNAL_ERROR",
-            message: "Unable to classify intent.",
-          });
-
-    return new Response(JSON.stringify(sanitizeErrorForClient(normalized)), {
-      status: normalized.statusCode,
-      headers: {
-        "Content-Type": "application/json",
-        "Cache-Control": "no-store",
-      },
-    });
+    return buildErrorJsonResponse(error, "Unable to classify intent.");
+  } finally {
+    releaseSlot();
   }
 }

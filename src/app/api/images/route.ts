@@ -1,9 +1,5 @@
 import { getProviderReadiness, getServerEnv } from "@/lib/ai/config";
-import {
-  normalizeProviderError,
-  ProviderError,
-  sanitizeErrorForClient,
-} from "@/lib/ai/errors";
+import { ProviderError } from "@/lib/ai/errors";
 import { cloudflareImageAdapter } from "@/lib/ai/providers/image/cloudflare.adapter";
 import { resolveAllowlistedImageModel } from "@/lib/ai/registry/models";
 import { createStableId } from "@/lib/persistence/thread-helpers";
@@ -11,55 +7,23 @@ import {
   assertAiEndpointAuthorized,
   getClientRateLimitKey,
   imageRequestSchema,
-  SECURITY_LIMITS,
 } from "@/lib/security/guards";
 import {
   assertSafeImagePrompt,
   localDailyImageQuota,
 } from "@/lib/security/image-safety";
-import { SlidingWindowRateLimiter } from "@/lib/security/rate-limiter";
+import {
+  buildErrorJsonResponse,
+  createConfigurableRateLimiter,
+  parseValidatedJsonBody,
+} from "@/lib/security/route-helpers";
 
 export const maxDuration = 60;
 
-let configuredImageRpm = 10;
-let runtimeImageLimiter = new SlidingWindowRateLimiter({
-  windowMs: 60_000,
-  maxRequests: 10,
+const getImageRateLimiter = createConfigurableRateLimiter({
+  defaultRpm: 10,
   maxConcurrentStreams: 2,
 });
-
-function getImageRateLimiter(maxRpm: number): SlidingWindowRateLimiter {
-  if (configuredImageRpm !== maxRpm) {
-    configuredImageRpm = maxRpm;
-    runtimeImageLimiter = new SlidingWindowRateLimiter({
-      windowMs: 60_000,
-      maxRequests: maxRpm,
-      maxConcurrentStreams: 2,
-    });
-  }
-  return runtimeImageLimiter;
-}
-
-function errorResponse(error: unknown): Response {
-  const normalized =
-    error instanceof ProviderError
-      ? error
-      : normalizeProviderError(error, "cloudflare");
-
-  const payload = sanitizeErrorForClient(normalized);
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    "Cache-Control": "no-store",
-  };
-  if (normalized.retryAfterSeconds) {
-    headers["Retry-After"] = String(normalized.retryAfterSeconds);
-  }
-
-  return new Response(JSON.stringify(payload), {
-    status: normalized.statusCode,
-    headers,
-  });
-}
 
 export async function POST(req: Request): Promise<Response> {
   let releaseSlot: () => void = () => {};
@@ -68,35 +32,11 @@ export async function POST(req: Request): Promise<Response> {
   try {
     assertAiEndpointAuthorized(req);
 
-    const rawBody = await req.text();
-    if (Buffer.byteLength(rawBody, "utf8") > SECURITY_LIMITS.maxJsonBodyBytes) {
-      throw new ProviderError({
-        code: "INVALID_INPUT",
-        statusCode: 413,
-        message: "Image request payload exceeds size limit.",
-        retryable: false,
-      });
-    }
-
-    let parsedJson: unknown;
-    try {
-      parsedJson = JSON.parse(rawBody);
-    } catch {
-      throw new ProviderError({
-        code: "INVALID_INPUT",
-        message: "Request body must be valid JSON.",
-        retryable: false,
-      });
-    }
-
-    const validated = imageRequestSchema.safeParse(parsedJson);
-    if (!validated.success) {
-      throw new ProviderError({
-        code: "INVALID_INPUT",
-        message: "Invalid image generation parameters or prompt length.",
-        retryable: false,
-      });
-    }
+    const validatedData = await parseValidatedJsonBody(req, imageRequestSchema, {
+      sizeErrorMessage: "Image request payload exceeds size limit.",
+      invalidShapeMessage:
+        "Invalid image generation parameters or prompt length.",
+    });
 
     const env = getServerEnv();
     const readiness = getProviderReadiness();
@@ -112,7 +52,7 @@ export async function POST(req: Request): Promise<Response> {
     }
 
     const modelSpec = resolveAllowlistedImageModel(
-      validated.data.modelId,
+      validatedData.modelId,
       readiness
     );
     if (!modelSpec) {
@@ -124,7 +64,7 @@ export async function POST(req: Request): Promise<Response> {
       });
     }
 
-    assertSafeImagePrompt(validated.data.prompt);
+    assertSafeImagePrompt(validatedData.prompt);
 
     const clientKey = getClientRateLimitKey(req);
     const limiter = getImageRateLimiter(env.CLOUDFLARE_MAX_IMAGE_RPM);
@@ -166,12 +106,12 @@ export async function POST(req: Request): Promise<Response> {
     consumedDailyQuota = true;
 
     const result = await cloudflareImageAdapter.generateImage({
-      prompt: validated.data.prompt,
+      prompt: validatedData.prompt,
       modelId: modelSpec.id,
-      aspectRatio: validated.data.aspectRatio,
-      style: validated.data.style,
-      steps: validated.data.steps,
-      seed: validated.data.seed,
+      aspectRatio: validatedData.aspectRatio,
+      style: validatedData.style,
+      steps: validatedData.steps,
+      seed: validatedData.seed,
       signal: req.signal,
     });
 
@@ -196,6 +136,9 @@ export async function POST(req: Request): Promise<Response> {
         seed: result.seed,
         durationMs: result.durationMs,
         estimatedNeurons: result.estimatedNeurons,
+        dailyImageLocalUsage: localDailyImageQuota.getStatus(
+          env.CLOUDFLARE_DAILY_IMAGE_CAP
+        ),
         createdAt,
       },
       {
@@ -208,11 +151,17 @@ export async function POST(req: Request): Promise<Response> {
     if (
       consumedDailyQuota &&
       error instanceof ProviderError &&
-      error.code === "INVALID_INPUT"
+      (error.code === "INVALID_INPUT" ||
+        error.code === "MISSING_CREDENTIALS" ||
+        error.code === "INVALID_CREDENTIALS")
     ) {
       localDailyImageQuota.rollback();
     }
-    return errorResponse(error);
+    return buildErrorJsonResponse(
+      error,
+      "Unable to generate image.",
+      "cloudflare"
+    );
   } finally {
     releaseSlot();
   }

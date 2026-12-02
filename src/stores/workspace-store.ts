@@ -163,6 +163,7 @@ interface WorkspaceState {
     base64Data: string
   ) => Promise<ImageCreationRecord | null>;
   deleteCreation: (creationId: string) => Promise<void>;
+  clearAllCreations: () => Promise<void>;
 
   editUserMessage: (
     threadId: string,
@@ -568,10 +569,12 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       }));
 
       return { threadUrl: url, creation };
-    } catch {
+    } catch (error) {
       set({
         storageError:
-          "Unable to persist generated image to local IndexedDB storage.",
+          error instanceof Error && error.message
+            ? error.message
+            : "Unable to persist generated image to local IndexedDB storage.",
       });
       return null;
     }
@@ -590,10 +593,12 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         ],
       }));
       return creation;
-    } catch {
+    } catch (error) {
       set({
         storageError:
-          "Unable to persist creation to local IndexedDB storage.",
+          error instanceof Error && error.message
+            ? error.message
+            : "Unable to persist creation to local IndexedDB storage.",
       });
       return null;
     }
@@ -609,6 +614,17 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     } catch {
       set({
         storageError: "Unable to delete creation from IndexedDB.",
+      });
+    }
+  },
+
+  clearAllCreations: async () => {
+    set({ creations: [] });
+    try {
+      await creationStorage.clearAllCreations();
+    } catch {
+      set({
+        storageError: "Unable to clear My Creations from IndexedDB.",
       });
     }
   },

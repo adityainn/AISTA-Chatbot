@@ -24,9 +24,23 @@ export class SlidingWindowRateLimiter implements RateLimiter {
     this.maxConcurrentStreams = options?.maxConcurrentStreams ?? 3;
   }
 
+  private pruneExpiredKeys(cutoff: number): void {
+    for (const [key, entries] of this.timestamps.entries()) {
+      const active = entries.filter((t) => t > cutoff);
+      if (active.length === 0) {
+        this.timestamps.delete(key);
+      } else {
+        this.timestamps.set(key, active);
+      }
+    }
+  }
+
   public async check(identifier: string): Promise<RateLimitResult> {
     const now = Date.now();
     const cutoff = now - this.windowMs;
+    if (this.timestamps.size > 500) {
+      this.pruneExpiredKeys(cutoff);
+    }
     const recent = (this.timestamps.get(identifier) ?? []).filter(
       (t) => t > cutoff
     );

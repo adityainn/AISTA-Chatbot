@@ -55,6 +55,9 @@ export function ImageStudio() {
   );
   const deleteCreation = useWorkspaceStore((s) => s.deleteCreation);
   const dailyImageLocalUsage = useWorkspaceStore((s) => s.dailyImageLocalUsage);
+  const setImageHealthMetadata = useWorkspaceStore(
+    (s) => s.setImageHealthMetadata
+  );
 
   const selectedSpec = React.useMemo(
     () =>
@@ -74,6 +77,7 @@ export function ImageStudio() {
   const [lightboxOpen, setLightboxOpen] = React.useState(false);
 
   const abortRef = React.useRef<AbortController | null>(null);
+  const submittingLockRef = React.useRef(false);
 
   const effectiveAspectRatio: ImageAspectRatio =
     selectedSpec.supportedAspectRatios.includes(imageAspectRatio)
@@ -114,7 +118,7 @@ export function ImageStudio() {
 
   const runGeneration = async (overridePrompt?: string) => {
     const cleanPrompt = (overridePrompt ?? prompt).trim();
-    if (!cleanPrompt || isGenerating) {
+    if (!cleanPrompt || isGenerating || submittingLockRef.current) {
       return;
     }
     if (selectedSpec.isHighNeuronCost && !lucidConfirmed) {
@@ -124,6 +128,7 @@ export function ImageStudio() {
       return;
     }
 
+    submittingLockRef.current = true;
     const controller = new AbortController();
     abortRef.current = controller;
     setIsGenerating(true);
@@ -147,6 +152,12 @@ export function ImageStudio() {
       });
 
       window.clearTimeout(stageTimer);
+
+      if (result.dailyImageLocalUsage) {
+        setImageHealthMetadata({
+          dailyImageLocalUsage: result.dailyImageLocalUsage,
+        });
+      }
 
       const creationId = createStableId("cre");
       const saved = await addCreationFromBase64(
@@ -189,6 +200,7 @@ export function ImageStudio() {
       setStatusMessage(null);
     } finally {
       window.clearTimeout(stageTimer);
+      submittingLockRef.current = false;
       if (abortRef.current === controller) {
         abortRef.current = null;
       }

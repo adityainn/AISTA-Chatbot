@@ -39,12 +39,26 @@ function resolveBundledLanguage(raw?: string): BundledLanguage | null {
   return null;
 }
 
+const MAX_HIGHLIGHT_CACHE = 40;
+const highlightCache = new Map<string, ThemedToken[][]>();
+
+function setCachedTokens(key: string, tokens: ThemedToken[][]): void {
+  if (highlightCache.size >= MAX_HIGHLIGHT_CACHE) {
+    const oldestKey = highlightCache.keys().next().value;
+    if (oldestKey) {
+      highlightCache.delete(oldestKey);
+    }
+  }
+  highlightCache.set(key, tokens);
+}
+
 /**
  * Syntax-highlighted code block using Shiki token rendering (no dangerouslySetInnerHTML).
  */
 export default function CodeBlock({ language, code }: CodeBlockProps) {
   const { resolvedTheme } = useTheme();
   const [copied, setCopied] = React.useState(false);
+  const copyTimerRef = React.useRef<number | null>(null);
   const [highlightResult, setHighlightResult] = React.useState<{
     cacheKey: string;
     tokens: ThemedToken[][];
@@ -55,41 +69,58 @@ export default function CodeBlock({ language, code }: CodeBlockProps) {
     resolvedTheme === "light" ? "github-light" : "github-dark-default";
   const bundled = resolveBundledLanguage(language);
   const cacheKey = `${bundled ?? "plain"}:${shikiTheme}:${code}`;
+  const cachedTokens = bundled ? highlightCache.get(cacheKey) : undefined;
 
   React.useEffect(() => {
-    if (!bundled) {
+    if (!bundled || highlightCache.has(cacheKey)) {
       return;
     }
     let cancelled = false;
 
-    codeToTokens(code, {
-      lang: bundled,
-      theme: shikiTheme,
-    })
-      .then((result) => {
-        if (!cancelled) {
-          setHighlightResult({ cacheKey, tokens: result.tokens });
-        }
+    const timer = window.setTimeout(() => {
+      codeToTokens(code, {
+        lang: bundled,
+        theme: shikiTheme,
       })
-      .catch(() => {
-        // Keep plain fallback on highlighter error.
-      });
+        .then((result) => {
+          if (!cancelled) {
+            setCachedTokens(cacheKey, result.tokens);
+            setHighlightResult({ cacheKey, tokens: result.tokens });
+          }
+        })
+        .catch(() => {
+          // Keep plain fallback on highlighter error.
+        });
+    }, 80);
 
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, [bundled, cacheKey, code, shikiTheme]);
 
+  React.useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
   const tokenLines =
-    bundled && highlightResult?.cacheKey === cacheKey
+    cachedTokens ??
+    (bundled && highlightResult?.cacheKey === cacheKey
       ? highlightResult.tokens
-      : null;
+      : null);
 
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(code);
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => setCopied(false), 1800);
     } catch {
       // Clipboard unavailable.
     }

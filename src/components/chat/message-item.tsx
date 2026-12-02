@@ -32,10 +32,11 @@ interface MessageItemProps {
   isStreaming?: boolean;
   onEditUserMessage?: (messageId: string, nextText: string) => void;
   onRegenerate?: () => void;
+  onRegenerateMessage?: (messageId: string) => void;
   onRetry?: () => void;
   onStop?: () => void;
-  onRegenerateImage?: (part: ImagePart) => void;
-  onRetryImage?: (part: ImagePart) => void;
+  onRegenerateImage?: (messageId: string, part: ImagePart) => void;
+  onRetryImage?: (messageId: string, part: ImagePart) => void;
   onResolveClarification?: (options: {
     messageId: string;
     clarificationId: string;
@@ -271,12 +272,13 @@ function MetricsPopover({ usage }: { usage: UsageMetadata }) {
   );
 }
 
-export function MessageItem({
+export const MessageItem = React.memo(function MessageItem({
   message,
   isFixture = false,
   isStreaming = false,
   onEditUserMessage,
   onRegenerate,
+  onRegenerateMessage,
   onRetry,
   onStop,
   onRegenerateImage,
@@ -440,9 +442,13 @@ export function MessageItem({
                 part={part}
                 onCancel={part.status === "pending" ? onStop : undefined}
                 onRegenerate={
-                  onRegenerateImage ? (p) => onRegenerateImage(p) : undefined
+                  onRegenerateImage
+                    ? (p) => onRegenerateImage(message.id, p)
+                    : undefined
                 }
-                onRetry={onRetryImage ? (p) => onRetryImage(p) : undefined}
+                onRetry={
+                  onRetryImage ? (p) => onRetryImage(message.id, p) : undefined
+                }
               />
             );
           }
@@ -514,10 +520,14 @@ export function MessageItem({
             {!isStreaming ? (
               <button
                 type="button"
-                onClick={onRegenerate}
-                disabled={!onRegenerate}
+                onClick={
+                  onRegenerateMessage
+                    ? () => onRegenerateMessage(message.id)
+                    : onRegenerate
+                }
+                disabled={!onRegenerate && !onRegenerateMessage}
                 title={
-                  onRegenerate
+                  onRegenerate || onRegenerateMessage
                     ? "Regenerate response"
                     : "Regenerate is unavailable for fixtures"
                 }
@@ -547,4 +557,4 @@ export function MessageItem({
       </div>
     </article>
   );
-}
+});

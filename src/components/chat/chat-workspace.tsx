@@ -4,7 +4,7 @@ import * as React from "react";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, type UIMessage } from "ai";
 import { useRouter, useSearchParams } from "next/navigation";
-import { AlertCircle, RotateCcw, Sparkles } from "lucide-react";
+import { AlertCircle, ArrowDown, RotateCcw, Sparkles } from "lucide-react";
 import { MessageItem } from "@/components/chat/message-item";
 import { PromptComposer } from "@/components/chat/prompt-composer";
 import { WelcomeScreen } from "@/components/chat/welcome-screen";
@@ -44,7 +44,11 @@ function hasAssistantVisibleContent(message: UIMessage): boolean {
 }
 
 function ActiveChatSession({ thread }: { thread: ConversationThread }) {
+  const scrollContainerRef = React.useRef<HTMLDivElement>(null);
   const scrollEndRef = React.useRef<HTMLDivElement>(null);
+  const isNearBottomRef = React.useRef(true);
+  const submittingLockRef = React.useRef(false);
+  const [showJumpToBottom, setShowJumpToBottom] = React.useState(false);
 
   const selectedModelId = useWorkspaceStore((s) => s.selectedModelId);
   const selectedImageModelId = useWorkspaceStore((s) => s.selectedImageModelId);
@@ -58,6 +62,9 @@ function ActiveChatSession({ thread }: { thread: ConversationThread }) {
   const syncThreadMessages = useWorkspaceStore((s) => s.syncThreadMessages);
   const saveInlineThreadImage = useWorkspaceStore(
     (s) => s.saveInlineThreadImage
+  );
+  const setImageHealthMetadata = useWorkspaceStore(
+    (s) => s.setImageHealthMetadata
   );
 
   const [isRoutingIntent, setIsRoutingIntent] = React.useState(false);
@@ -359,6 +366,12 @@ function ActiveChatSession({ thread }: { thread: ConversationThread }) {
         settled = true;
         window.clearTimeout(stageTimer);
 
+        if (result.dailyImageLocalUsage) {
+          setImageHealthMetadata({
+            dailyImageLocalUsage: result.dailyImageLocalUsage,
+          });
+        }
+
         const creationId = createStableId("cre");
         const saved = await saveInlineThreadImage({
           threadId: thread.id,
@@ -508,6 +521,7 @@ function ActiveChatSession({ thread }: { thread: ConversationThread }) {
       saveInlineThreadImage,
       selectedImageModelId,
       thread.id,
+      setImageHealthMetadata,
     ]
   );
 
@@ -728,9 +742,34 @@ function ActiveChatSession({ thread }: { thread: ConversationThread }) {
     latestUnifiedRef.current = unifiedMessages;
   }, [unifiedMessages]);
 
+  const handleMessageListScroll = React.useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el) {
+      return;
+    }
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearBottom = distanceFromBottom <= 96;
+    isNearBottomRef.current = nearBottom;
+    setShowJumpToBottom(distanceFromBottom > 180);
+  }, []);
+
+  const scrollToLatest = React.useCallback(
+    (behavior: ScrollBehavior = "smooth") => {
+      isNearBottomRef.current = true;
+      setShowJumpToBottom(false);
+      scrollEndRef.current?.scrollIntoView({ behavior });
+    },
+    []
+  );
+
   React.useEffect(() => {
-    scrollEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [unifiedMessages.length, status]);
+    if (!isNearBottomRef.current) {
+      return;
+    }
+    scrollEndRef.current?.scrollIntoView({
+      behavior: status === "streaming" ? "auto" : "smooth",
+    });
+  }, [unifiedMessages, status]);
 
   const isGenerating =
     isRoutingIntent ||
@@ -741,7 +780,7 @@ function ActiveChatSession({ thread }: { thread: ConversationThread }) {
 
   const handleSubmitFollowUp = React.useCallback(
     async (promptText: string) => {
-      if (isGenerating) {
+      if (isGenerating || submittingLockRef.current) {
         return;
       }
       const trimmed = promptText.trim();
@@ -749,15 +788,22 @@ function ActiveChatSession({ thread }: { thread: ConversationThread }) {
         return;
       }
 
+      submittingLockRef.current = true;
+      isNearBottomRef.current = true;
+      setShowJumpToBottom(false);
       setDraft(thread.id, "");
-      await dispatchMultimodalPrompt({
-        promptText: trimmed,
-        explicitImageMode: imageMode,
-        modelId: selectedModelId,
-        imageModelId: selectedImageModelId,
-        imageStyle,
-        imageAspectRatio,
-      });
+      try {
+        await dispatchMultimodalPrompt({
+          promptText: trimmed,
+          explicitImageMode: imageMode,
+          modelId: selectedModelId,
+          imageModelId: selectedImageModelId,
+          imageStyle,
+          imageAspectRatio,
+        });
+      } finally {
+        submittingLockRef.current = false;
+      }
     },
     [
       isGenerating,
@@ -902,12 +948,13 @@ function ActiveChatSession({ thread }: { thread: ConversationThread }) {
       if (isGenerating || !nextText.trim()) {
         return;
       }
-      const idx = unifiedMessages.findIndex((m) => m.id === messageId);
+      const snapshot = latestUnifiedRef.current;
+      const idx = snapshot.findIndex((m) => m.id === messageId);
       if (idx < 0) {
         return;
       }
 
-      const preceding = unifiedMessages.slice(0, idx);
+      const preceding = snapshot.slice(0, idx);
       await applyThreadSnapshot(preceding);
       await dispatchMultimodalPrompt({
         promptText: nextText.trim(),
@@ -920,7 +967,6 @@ function ActiveChatSession({ thread }: { thread: ConversationThread }) {
     },
     [
       isGenerating,
-      unifiedMessages,
       applyThreadSnapshot,
       dispatchMultimodalPrompt,
       imageMode,
@@ -932,8 +978,15 @@ function ActiveChatSession({ thread }: { thread: ConversationThread }) {
   );
 
   return (
-    <div className="flex h-full flex-col">
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
+    <div className="relative flex h-full flex-col">
+      <h1 className="sr-only">{thread.title}</h1>
+      <div
+        ref={scrollContainerRef}
+        onScroll={handleMessageListScroll}
+        data-testid="chat-scroll-container"
+        aria-label="Conversation messages"
+        className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6"
+      >
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 pb-4">
           {unifiedMessages.map((message, index) => {
             const isLastAssistant =
@@ -950,27 +1003,23 @@ function ActiveChatSession({ thread }: { thread: ConversationThread }) {
                 key={message.id}
                 message={message}
                 isStreaming={streamingThisMessage}
-                onEditUserMessage={(msgId, nextText) =>
-                  void handleEditAndResubmit(msgId, nextText)
-                }
-                onRegenerate={
+                onEditUserMessage={handleEditAndResubmit}
+                onRegenerateMessage={
                   message.role === "assistant" && !isGenerating
-                    ? () => void handleRegenerate(message.id)
+                    ? handleRegenerate
                     : undefined
                 }
                 onRegenerateImage={
                   message.role === "assistant" && !isGenerating
-                    ? (part) => void handleRegenerateImage(message.id, part)
+                    ? handleRegenerateImage
                     : undefined
                 }
                 onRetryImage={
                   message.role === "assistant" && !isGenerating
-                    ? (part) => void handleRegenerateImage(message.id, part)
+                    ? handleRegenerateImage
                     : undefined
                 }
-                onResolveClarification={(opts) =>
-                  void handleResolveClarification(opts)
-                }
+                onResolveClarification={handleResolveClarification}
                 onStop={streamingThisMessage ? handleStop : undefined}
               />
             );
@@ -1018,7 +1067,24 @@ function ActiveChatSession({ thread }: { thread: ConversationThread }) {
         </div>
       </div>
 
-      <div className="shrink-0 border-t border-border/50 bg-surface-main/95 px-4 pt-3 pb-4 sm:px-6">
+      <div className="relative shrink-0 border-t border-border/50 bg-surface-main/95 px-4 pt-3 pb-4 sm:px-6">
+        {showJumpToBottom ? (
+          <div className="pointer-events-none absolute inset-x-0 bottom-full mb-3 z-20 flex justify-center">
+            <button
+              type="button"
+              onClick={() => scrollToLatest("smooth")}
+              aria-label="Jump to latest message"
+              className="pointer-events-auto inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-surface-elevated/95 px-3 text-xs font-medium text-foreground shadow-md transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              <ArrowDown
+                className="size-3.5 text-brand-accent"
+                aria-hidden="true"
+              />
+              <span>Jump to latest</span>
+            </button>
+          </div>
+        ) : null}
+
         <div className="mx-auto w-full max-w-3xl">
           <PromptComposer
             scopeKey={thread.id}
