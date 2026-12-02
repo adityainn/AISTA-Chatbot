@@ -1,0 +1,163 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-heading: var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, sans-serif;
+
+  --color-surface-main: var(--surface-main);
+  --color-surface-sidebar: var(--surface-sidebar);
+  --color-surface-elevated: var(--surface-elevated);
+  --color-brand-accent: var(--brand-accent);
+  --color-brand-accent-foreground: var(--brand-accent-foreground);
+
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+}
+
+:root {
+  --radius: 0.625rem;
+
+  /* AISTA Light Theme Tokens */
+  --surface-main: #FAFAF8;
+  --surface-sidebar: #F0F0EE;
+  --surface-elevated: #FFFFFF;
+  --brand-accent: #526D85;
+  --brand-accent-foreground: #FFFFFF;
+
+  --background: #FAFAF8;
+  --foreground: #18191B;
+  --card: #FFFFFF;
+  --card-foreground: #18191B;
+  --popover: #FFFFFF;
+  --popover-foreground: #18191B;
+
+  --primary: #18191B;
+  --primary-foreground: #FAFAF8;
+  --secondary: #F0F0EE;
+  --secondary-foreground: #18191B;
+  --muted: #F0F0EE;
+  --muted-foreground: #71717A;
+  --accent: #EAEAE6;
+  --accent-foreground: #18191B;
+
+  --destructive: #B91C1C;
+  --destructive-foreground: #FFFFFF;
+
+  --border: #E2E2DF;
+  --input: #E2E2DF;
+  --ring: #526D85;
+
+  --sidebar: #F0F0EE;
+  --sidebar-foreground: #18191B;
+  --sidebar-primary: #18191B;
+  --sidebar-primary-foreground: #FAFAF8;
+  --sidebar-accent: #E5E5E2;
+  --sidebar-accent-foreground: #18191B;
+  --sidebar-border: #E2E2DF;
+  --sidebar-ring: #526D85;
+}
+
+.dark {
+  /* AISTA Dark Theme Tokens (Default) */
+  --surface-main: #141517;
+  --surface-sidebar: #1C1D20;
+  --surface-elevated: #25272B;
+  --brand-accent: #8FA5BA;
+  --brand-accent-foreground: #141517;
+
+  --background: #141517;
+  --foreground: #F1F1EF;
+  --card: #25272B;
+  --card-foreground: #F1F1EF;
+  --popover: #25272B;
+  --popover-foreground: #F1F1EF;
+
+  --primary: #F1F1EF;
+  --primary-foreground: #141517;
+  --secondary: #25272B;
+  --secondary-foreground: #F1F1EF;
+  --muted: #1C1D20;
+  --muted-foreground: #A1A1AA;
+  --accent: #25272B;
+  --accent-foreground: #F1F1EF;
+
+  --destructive: #DC2626;
+  --destructive-foreground: #F1F1EF;
+
+  --border: #35373D;
+  --input: #35373D;
+  --ring: #8FA5BA;
+
+  --sidebar: #1C1D20;
+  --sidebar-foreground: #F1F1EF;
+  --sidebar-primary: #F1F1EF;
+  --sidebar-primary-foreground: #141517;
+  --sidebar-accent: #25272B;
+  --sidebar-accent-foreground: #F1F1EF;
+  --sidebar-border: #35373D;
+  --sidebar-ring: #8FA5BA;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  html {
+    @apply font-sans;
+    color-scheme: dark light;
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased selection:bg-brand-accent/25 selection:text-foreground;
+    line-height: 1.6;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
