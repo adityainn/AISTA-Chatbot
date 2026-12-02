@@ -6,6 +6,11 @@ import { buildAistaSystemPrompt } from "@/lib/ai/prompts/system-prompt";
 import { groqChatAdapter } from "@/lib/ai/providers/chat/groq.adapter";
 import type { ChatTurnMessage } from "@/lib/ai/providers/chat/types";
 import { resolveAllowlistedChatModel } from "@/lib/ai/registry/models";
+import { createStableId } from "@/lib/persistence/thread-helpers";
+import {
+  acquireDistributedQuotaLease,
+  reconcileUsageEvent,
+} from "@/lib/security/distributed-quota";
 import {
   assertAiEndpointAuthorized,
   getClientRateLimitKey,
@@ -13,16 +18,11 @@ import {
 } from "@/lib/security/guards";
 import {
   buildErrorJsonResponse,
-  createConfigurableRateLimiter,
   parseValidatedJsonBody,
 } from "@/lib/security/route-helpers";
+import { getVerifiedServerAuth } from "@/lib/supabase/auth";
 
 export const maxDuration = 120;
-
-const getRateLimiter = createConfigurableRateLimiter({
-  defaultRpm: 20,
-  maxConcurrentStreams: 3,
-});
 
 function extractTextFromUiMessage(message: {
   role: "user" | "assistant" | "system";
@@ -42,7 +42,13 @@ function extractTextFromUiMessage(message: {
 }
 
 export async function POST(req: Request): Promise<Response> {
-  let releaseSlot: () => void = () => {};
+  const requestId = createStableId("chatreq");
+  let releaseLeaseSlot: () => void = () => {};
+  let rollbackLeaseDaily: () => Promise<void> = async () => {};
+  let subjectKey = "ip:local-client";
+  let authUserId: string | null = null;
+  let modelIdUsed = "unknown";
+  let streamHandedOff = false;
 
   try {
     assertAiEndpointAuthorized(req);
@@ -54,7 +60,6 @@ export async function POST(req: Request): Promise<Response> {
 
     const { messages, modelId, explicitImageMode } = validatedData;
 
-    // Never forward explicit image generation requests to Groq chat models.
     if (explicitImageMode) {
       throw new ProviderError({
         code: "UNSUPPORTED_CAPABILITY",
@@ -77,6 +82,24 @@ export async function POST(req: Request): Promise<Response> {
       });
     }
 
+    const auth = await getVerifiedServerAuth();
+    if (
+      !auth &&
+      (env.NODE_ENV === "production" || env.AISTA_REQUIRE_AUTH_FOR_AI)
+    ) {
+      throw new ProviderError({
+        code: "INVALID_CREDENTIALS",
+        statusCode: 401,
+        message: "Authentication required to run AI conversations.",
+        retryable: false,
+      });
+    }
+
+    authUserId = auth?.user.id ?? null;
+    subjectKey = authUserId
+      ? `user:${authUserId}`
+      : `ip:${getClientRateLimitKey(req)}`;
+
     const modelSpec = resolveAllowlistedChatModel(modelId, readiness);
     if (!modelSpec) {
       throw new ProviderError({
@@ -85,35 +108,18 @@ export async function POST(req: Request): Promise<Response> {
         retryable: false,
       });
     }
+    modelIdUsed = modelSpec.id;
 
-    const clientKey = getClientRateLimitKey(req);
-    const limiter = getRateLimiter(env.AISTA_RATE_LIMIT_RPM);
-    const rateCheck = await limiter.check(clientKey);
-    if (!rateCheck.allowed) {
-      const retryAfterSeconds = Math.max(
-        1,
-        Math.ceil((rateCheck.resetAtMs - Date.now()) / 1000)
-      );
-      throw new ProviderError({
-        code: "RATE_LIMITED",
-        retryAfterSeconds,
-        message: `Local rate limit exceeded (${env.AISTA_RATE_LIMIT_RPM} requests/min). Please wait ~${retryAfterSeconds}s.`,
-        retryable: true,
-      });
-    }
+    const lease = await acquireDistributedQuotaLease({
+      category: "chat",
+      subjectKey,
+      requestId,
+    });
+    releaseLeaseSlot = () => {
+      void lease.releaseSlot();
+    };
+    rollbackLeaseDaily = lease.rollbackDaily;
 
-    const slot = limiter.acquireConcurrentSlot(clientKey);
-    if (!slot.allowed) {
-      throw new ProviderError({
-        code: "RATE_LIMITED",
-        message:
-          "Too many concurrent generations in progress. Stop an active stream or wait for it to finish.",
-        retryable: true,
-      });
-    }
-    releaseSlot = slot.release;
-
-    // Normalize UIMessages to text-only chronological turns for context budgeting.
     const rawTurns: ChatTurnMessage[] = messages.map((msg) => ({
       role: msg.role,
       content: extractTextFromUiMessage(msg),
@@ -133,7 +139,6 @@ export async function POST(req: Request): Promise<Response> {
       maxOutputTokensOverride: env.GROQ_MAX_OUTPUT_TOKENS,
     });
 
-    // Convert prepared turns through official Vercel AI SDK message converter.
     const textOnlyUiMessages: Array<Omit<UIMessage, "id">> =
       prepared.messages.map((turn) => ({
         role: turn.role,
@@ -163,6 +168,7 @@ export async function POST(req: Request): Promise<Response> {
       parts: [{ type: "text", text: extractTextFromUiMessage(m) }],
     }));
 
+    streamHandedOff = true;
     return groqChatAdapter.createStreamingUiResponse({
       modelSpec,
       systemPrompt,
@@ -170,10 +176,59 @@ export async function POST(req: Request): Promise<Response> {
       originalMessages: originalUiMessages,
       maxOutputTokens: prepared.stats.reservedOutputTokens,
       signal: req.signal,
-      onCleanup: releaseSlot,
+      onCleanup: releaseLeaseSlot,
+      onFinalize: (summary) => {
+        if (summary.outcome === "cancelled") {
+          void rollbackLeaseDaily();
+        }
+        void reconcileUsageEvent({
+          requestId,
+          userId: authUserId,
+          subjectKey,
+          category: "chat",
+          provider: "groq",
+          model: modelSpec.id,
+          outcome: summary.outcome,
+          inputTokens: summary.inputTokens ?? null,
+          outputTokens: summary.outputTokens ?? null,
+          durationMs: summary.durationMs,
+          measurementSource:
+            summary.inputTokens !== undefined ||
+            summary.outputTokens !== undefined
+              ? "provider_reported"
+              : "unavailable",
+        });
+      },
     });
   } catch (error) {
-    releaseSlot();
+    if (!streamHandedOff) {
+      releaseLeaseSlot();
+      if (
+        error instanceof ProviderError &&
+        (error.code === "INVALID_INPUT" ||
+          error.code === "MISSING_CREDENTIALS" ||
+          error.code === "INVALID_CREDENTIALS" ||
+          error.code === "ABORTED")
+      ) {
+        await rollbackLeaseDaily();
+      }
+      if (
+        error instanceof ProviderError &&
+        error.code === "RATE_LIMITED" &&
+        modelIdUsed !== "unknown"
+      ) {
+        await reconcileUsageEvent({
+          requestId,
+          userId: authUserId,
+          subjectKey,
+          category: "chat",
+          provider: "groq",
+          model: modelIdUsed,
+          outcome: "rate_limited",
+          measurementSource: "unavailable",
+        });
+      }
+    }
     return buildErrorJsonResponse(error, "Unable to complete chat request.");
   }
 }

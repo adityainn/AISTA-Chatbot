@@ -116,7 +116,7 @@ export function getClientRateLimitKey(req: Request): string {
   return "local-client";
 }
 
-function assertSameOriginIfPresent(req: Request): void {
+export function assertSameOriginRequest(req: Request): void {
   const origin = req.headers.get("origin");
   if (!origin) {
     return;
@@ -133,7 +133,7 @@ function assertSameOriginIfPresent(req: Request): void {
       throw new ProviderError({
         code: "PUBLIC_ACCESS_DISABLED",
         statusCode: 403,
-        message: "Cross-origin requests to AI endpoints are not permitted.",
+        message: "Cross-origin requests to AISTA endpoints are not permitted.",
         retryable: false,
       });
     }
@@ -158,7 +158,7 @@ export function assertAiEndpointAuthorized(req?: Request): void {
   const env = getServerEnv();
 
   if (req) {
-    assertSameOriginIfPresent(req);
+    assertSameOriginRequest(req);
   }
 
   if (env.NODE_ENV === "production") {

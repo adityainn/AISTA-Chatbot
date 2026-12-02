@@ -4,30 +4,30 @@ import { cloudflareImageAdapter } from "@/lib/ai/providers/image/cloudflare.adap
 import { resolveAllowlistedImageModel } from "@/lib/ai/registry/models";
 import { createStableId } from "@/lib/persistence/thread-helpers";
 import {
+  acquireDistributedQuotaLease,
+  reconcileUsageEvent,
+} from "@/lib/security/distributed-quota";
+import {
   assertAiEndpointAuthorized,
   getClientRateLimitKey,
   imageRequestSchema,
 } from "@/lib/security/guards";
-import {
-  assertSafeImagePrompt,
-  localDailyImageQuota,
-} from "@/lib/security/image-safety";
+import { assertSafeImagePrompt } from "@/lib/security/image-safety";
 import {
   buildErrorJsonResponse,
-  createConfigurableRateLimiter,
   parseValidatedJsonBody,
 } from "@/lib/security/route-helpers";
+import { getVerifiedServerAuth } from "@/lib/supabase/auth";
 
 export const maxDuration = 60;
 
-const getImageRateLimiter = createConfigurableRateLimiter({
-  defaultRpm: 10,
-  maxConcurrentStreams: 2,
-});
-
 export async function POST(req: Request): Promise<Response> {
-  let releaseSlot: () => void = () => {};
-  let consumedDailyQuota = false;
+  const requestId = createStableId("imgreq");
+  let releaseLeaseSlot: () => Promise<void> = async () => {};
+  let rollbackLeaseDaily: () => Promise<void> = async () => {};
+  let authUserId: string | null = null;
+  let subjectKey = "ip:local-client";
+  let modelIdUsed = "@cf/black-forest-labs/flux-1-schnell";
 
   try {
     assertAiEndpointAuthorized(req);
@@ -51,6 +51,24 @@ export async function POST(req: Request): Promise<Response> {
       });
     }
 
+    const auth = await getVerifiedServerAuth();
+    if (
+      !auth &&
+      (env.NODE_ENV === "production" || env.AISTA_REQUIRE_AUTH_FOR_AI)
+    ) {
+      throw new ProviderError({
+        code: "INVALID_CREDENTIALS",
+        statusCode: 401,
+        message: "Authentication required to generate images.",
+        retryable: false,
+      });
+    }
+
+    authUserId = auth?.user.id ?? null;
+    subjectKey = authUserId
+      ? `user:${authUserId}`
+      : `ip:${getClientRateLimitKey(req)}`;
+
     const modelSpec = resolveAllowlistedImageModel(
       validatedData.modelId,
       readiness
@@ -63,47 +81,17 @@ export async function POST(req: Request): Promise<Response> {
         retryable: false,
       });
     }
+    modelIdUsed = modelSpec.id;
 
     assertSafeImagePrompt(validatedData.prompt);
 
-    const clientKey = getClientRateLimitKey(req);
-    const limiter = getImageRateLimiter(env.CLOUDFLARE_MAX_IMAGE_RPM);
-    const rateCheck = await limiter.check(clientKey);
-    if (!rateCheck.allowed) {
-      const retryAfterSeconds = Math.max(
-        1,
-        Math.ceil((rateCheck.resetAtMs - Date.now()) / 1000)
-      );
-      throw new ProviderError({
-        code: "RATE_LIMITED",
-        providerId: "cloudflare",
-        retryAfterSeconds,
-        message: `Local image rate limit exceeded (${env.CLOUDFLARE_MAX_IMAGE_RPM}/min). Wait ~${retryAfterSeconds}s.`,
-        retryable: true,
-      });
-    }
-
-    const slot = limiter.acquireConcurrentSlot(clientKey);
-    if (!slot.allowed) {
-      throw new ProviderError({
-        code: "RATE_LIMITED",
-        providerId: "cloudflare",
-        message:
-          "Too many concurrent image generations in progress. Wait for an active image to finish or cancel it.",
-        retryable: true,
-      });
-    }
-    releaseSlot = slot.release;
-
-    if (!localDailyImageQuota.consumeIfAllowed(env.CLOUDFLARE_DAILY_IMAGE_CAP)) {
-      throw new ProviderError({
-        code: "RATE_LIMITED",
-        providerId: "cloudflare",
-        message: `Local daily image safety cap (${env.CLOUDFLARE_DAILY_IMAGE_CAP}/day) reached to protect Cloudflare free-tier Neurons.`,
-        retryable: false,
-      });
-    }
-    consumedDailyQuota = true;
+    const lease = await acquireDistributedQuotaLease({
+      category: "image",
+      subjectKey,
+      requestId,
+    });
+    releaseLeaseSlot = lease.releaseSlot;
+    rollbackLeaseDaily = lease.rollbackDaily;
 
     const result = await cloudflareImageAdapter.generateImage({
       prompt: validatedData.prompt,
@@ -115,6 +103,20 @@ export async function POST(req: Request): Promise<Response> {
       signal: req.signal,
     });
 
+    await reconcileUsageEvent({
+      requestId,
+      userId: authUserId,
+      subjectKey,
+      category: "image",
+      provider: "cloudflare",
+      model: result.modelId,
+      outcome: "success",
+      estimatedNeurons: result.estimatedNeurons,
+      durationMs: result.durationMs,
+      measurementSource: "estimated",
+    });
+
+    const dailyImageLocalUsage = await lease.getDailyStatus();
     const imageId = createStableId("img");
     const createdAt = new Date().toISOString();
 
@@ -136,9 +138,8 @@ export async function POST(req: Request): Promise<Response> {
         seed: result.seed,
         durationMs: result.durationMs,
         estimatedNeurons: result.estimatedNeurons,
-        dailyImageLocalUsage: localDailyImageQuota.getStatus(
-          env.CLOUDFLARE_DAILY_IMAGE_CAP
-        ),
+        dailyImageLocalUsage,
+        quotaBackend: lease.backend,
         createdAt,
       },
       {
@@ -149,20 +150,41 @@ export async function POST(req: Request): Promise<Response> {
     );
   } catch (error) {
     if (
-      consumedDailyQuota &&
       error instanceof ProviderError &&
       (error.code === "INVALID_INPUT" ||
         error.code === "MISSING_CREDENTIALS" ||
-        error.code === "INVALID_CREDENTIALS")
+        error.code === "INVALID_CREDENTIALS" ||
+        error.code === "ABORTED")
     ) {
-      localDailyImageQuota.rollback();
+      await rollbackLeaseDaily();
     }
+
+    const outcome =
+      error instanceof ProviderError && error.code === "ABORTED"
+        ? "cancelled"
+        : error instanceof ProviderError && error.code === "RATE_LIMITED"
+          ? "rate_limited"
+          : "failed";
+
+    if (authUserId) {
+      await reconcileUsageEvent({
+        requestId,
+        userId: authUserId,
+        subjectKey,
+        category: "image",
+        provider: "cloudflare",
+        model: modelIdUsed,
+        outcome,
+        measurementSource: "unavailable",
+      });
+    }
+
     return buildErrorJsonResponse(
       error,
-      "Unable to generate image.",
+      "Unable to generate image with Cloudflare Workers AI.",
       "cloudflare"
     );
   } finally {
-    releaseSlot();
+    await releaseLeaseSlot();
   }
 }

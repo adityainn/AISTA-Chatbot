@@ -23,6 +23,8 @@ export async function GET() {
       status: "ok",
       chatConfigured: readiness.groqChatConfigured,
       imageConfigured: readiness.cloudflareImageConfigured,
+      supabaseConfigured: Boolean(readiness.supabaseConfigured),
+      upstashConfigured: Boolean(readiness.upstashConfigured),
       publicAiEnabled: readiness.publicAiEnabled,
       defaultChatModelId: readiness.groqChatConfigured
         ? (chatModels.find((m) => m.id === readiness.configuredChatModel)?.id ??
@@ -74,7 +76,9 @@ export async function GET() {
         dailyImageLocalUsage: localDailyImageQuota.getStatus(
           env.CLOUDFLARE_DAILY_IMAGE_CAP
         ),
-        rateLimiterMode: "in-memory-dev-only",
+        rateLimiterMode: readiness.upstashConfigured
+          ? "upstash-redis-distributed"
+          : "in-memory-dev-only",
       },
     },
     {

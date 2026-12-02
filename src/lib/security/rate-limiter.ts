@@ -35,7 +35,11 @@ export class SlidingWindowRateLimiter implements RateLimiter {
     }
   }
 
-  public async check(identifier: string): Promise<RateLimitResult> {
+  public async check(
+    identifier: string,
+    maxRequestsOverride?: number
+  ): Promise<RateLimitResult> {
+    const effectiveLimit = maxRequestsOverride ?? this.maxRequests;
     const now = Date.now();
     const cutoff = now - this.windowMs;
     if (this.timestamps.size > 500) {
@@ -45,7 +49,7 @@ export class SlidingWindowRateLimiter implements RateLimiter {
       (t) => t > cutoff
     );
 
-    if (recent.length >= this.maxRequests) {
+    if (recent.length >= effectiveLimit) {
       const oldest = recent[0] ?? now;
       return {
         allowed: false,
@@ -59,7 +63,7 @@ export class SlidingWindowRateLimiter implements RateLimiter {
 
     return {
       allowed: true,
-      remaining: Math.max(0, this.maxRequests - recent.length),
+      remaining: Math.max(0, effectiveLimit - recent.length),
       resetAtMs: now + this.windowMs,
     };
   }

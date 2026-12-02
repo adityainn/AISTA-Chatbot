@@ -24,6 +24,13 @@ export const GROQ_STREAM_TIMEOUT_POLICY = {
   totalMs: 120_000,
 } as const;
 
+export interface GroqStreamFinalizeSummary {
+  outcome: "success" | "cancelled" | "failed";
+  inputTokens?: number;
+  outputTokens?: number;
+  durationMs: number;
+}
+
 export interface GroqUiStreamOptions {
   modelSpec: ChatModelSpec;
   systemPrompt: string;
@@ -32,6 +39,7 @@ export interface GroqUiStreamOptions {
   maxOutputTokens: number;
   signal?: AbortSignal;
   onCleanup?: () => void;
+  onFinalize?: (summary: GroqStreamFinalizeSummary) => void | Promise<void>;
 }
 
 export class GroqChatAdapter implements ChatProvider {
@@ -81,6 +89,8 @@ export class GroqChatAdapter implements ChatProvider {
     let firstProviderTokenMs: number | undefined;
     let firstChunkTimestampMs: number | undefined;
     let cleanedUp = false;
+    let finalized = false;
+    let capturedUsage: { inputTokens?: number; outputTokens?: number } = {};
 
     const cleanupOnce = () => {
       if (!cleanedUp) {
@@ -89,9 +99,22 @@ export class GroqChatAdapter implements ChatProvider {
       }
     };
 
+    const finalizeOnce = (outcome: GroqStreamFinalizeSummary["outcome"]) => {
+      if (finalized) return;
+      finalized = true;
+      const durationMs = Math.max(1, Math.round(performance.now() - requestStartedMs));
+      void options.onFinalize?.({
+        outcome,
+        inputTokens: capturedUsage.inputTokens,
+        outputTokens: capturedUsage.outputTokens,
+        durationMs,
+      });
+    };
+
     if (options.signal) {
       if (options.signal.aborted) {
         cleanupOnce();
+        finalizeOnce("cancelled");
         throw new ProviderError({
           code: "ABORTED",
           providerId: this.providerId,
@@ -99,7 +122,14 @@ export class GroqChatAdapter implements ChatProvider {
           retryable: false,
         });
       }
-      options.signal.addEventListener("abort", cleanupOnce, { once: true });
+      options.signal.addEventListener(
+        "abort",
+        () => {
+          cleanupOnce();
+          finalizeOnce("cancelled");
+        },
+        { once: true }
+      );
     }
 
     const result = streamText({
@@ -127,9 +157,11 @@ export class GroqChatAdapter implements ChatProvider {
       },
       onAbort: () => {
         cleanupOnce();
+        finalizeOnce("cancelled");
       },
       onError: () => {
         cleanupOnce();
+        finalizeOnce("failed");
       },
     });
 
@@ -156,6 +188,7 @@ export class GroqChatAdapter implements ChatProvider {
           );
           const outputTokens = part.totalUsage.outputTokens;
           const inputTokens = part.totalUsage.inputTokens;
+          capturedUsage = { inputTokens, outputTokens };
 
           const streamWindowSeconds = firstChunkTimestampMs
             ? Math.max((finishedAtMs - firstChunkTimestampMs) / 1000, 0.05)
@@ -187,9 +220,11 @@ export class GroqChatAdapter implements ChatProvider {
       },
       onEnd: () => {
         cleanupOnce();
+        finalizeOnce("success");
       },
       onError: (error) => {
         cleanupOnce();
+        finalizeOnce("failed");
         const safe = sanitizeErrorForClient(
           normalizeProviderError(error, this.providerId)
         );
