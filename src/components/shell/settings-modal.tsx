@@ -6,7 +6,10 @@ import { useRouter } from "next/navigation";
 import { ThemeToggle } from "@/components/theme/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
-import { CHAT_MODEL_CATALOG } from "@/lib/ai/registry/models";
+import {
+  CHAT_MODEL_CATALOG,
+  getConfiguredChatModels,
+} from "@/lib/ai/registry/models";
 import { useWorkspaceStore } from "@/stores/workspace-store";
 
 export function SettingsModal() {
@@ -21,6 +24,10 @@ export function SettingsModal() {
   const readiness = useWorkspaceStore((s) => s.readiness);
   const clearAllConversations = useWorkspaceStore((s) => s.clearAllConversations);
   const setViewingFixture = useWorkspaceStore((s) => s.setViewingFixture);
+
+  const configuredModels = getConfiguredChatModels(readiness);
+  const selectableModels =
+    configuredModels.length > 0 ? configuredModels : CHAT_MODEL_CATALOG;
 
   const handleClose = () => {
     setConfirmClear(false);
@@ -55,7 +62,7 @@ export function SettingsModal() {
             Preferred Chat Model
           </label>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            Active when live Groq streaming connects in Milestone C.
+            Active for Groq streaming responses.
           </p>
           <select
             id="aista-default-model"
@@ -63,9 +70,9 @@ export function SettingsModal() {
             onChange={(e) => setSelectedModelId(e.target.value)}
             className="mt-2 h-9 w-full rounded-lg border border-border bg-surface-main px-3 text-xs text-foreground focus:border-ring focus:outline-none"
           >
-            {CHAT_MODEL_CATALOG.map((model) => (
+            {selectableModels.map((model) => (
               <option key={model.id} value={model.id}>
-                {model.displayName} ({model.providerName})
+                {model.displayName} ({model.id})
               </option>
             ))}
           </select>

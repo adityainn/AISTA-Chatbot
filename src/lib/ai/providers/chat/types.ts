@@ -12,6 +12,7 @@ export interface ChatTurnMessage {
 
 export interface ChatCompletionRequest {
   modelId: string;
+  systemPrompt?: string;
   messages: ChatTurnMessage[];
   temperature?: number;
   maxOutputTokens?: number;

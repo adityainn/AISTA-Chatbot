@@ -5,15 +5,28 @@ import type { ProviderReadiness } from "@/lib/ai/config";
 import { CHAT_MODEL_CATALOG } from "@/lib/ai/registry/models";
 import { conversationRepository } from "@/lib/persistence/indexeddb-repository";
 import {
-  appendUserMessageToThread,
-  createConversationThread,
+  createStableId,
+  deriveThreadTitle,
   updateMessageTextInThread,
 } from "@/lib/persistence/thread-helpers";
-import type { ConversationThread } from "@/types/ai";
+import type { ConversationThread, UnifiedMessage } from "@/types/ai";
 
 export type RightPanelMode = "details" | "image-settings";
 
+export interface PendingSubmission {
+  threadId: string;
+  promptText: string;
+  modelId: string;
+  explicitImageMode: boolean;
+}
+
 const SIDEBAR_COLLAPSED_STORAGE_KEY = "aista-sidebar-collapsed";
+
+let activeStreamAbortHandler: (() => void) | null = null;
+
+export function registerActiveStreamStopper(fn: (() => void) | null): void {
+  activeStreamAbortHandler = fn;
+}
 
 interface WorkspaceState {
   initialized: boolean;
@@ -30,6 +43,7 @@ interface WorkspaceState {
   selectedModelId: string;
   imageMode: boolean;
   drafts: Record<string, string>;
+  pendingSubmission: PendingSubmission | null;
 
   sidebarCollapsed: boolean;
   mobileSidebarOpen: boolean;
@@ -49,7 +63,16 @@ interface WorkspaceState {
   toggleImageMode: () => void;
 
   setDraft: (scopeKey: string, text: string) => void;
-  submitUserMessage: (promptText: string) => Promise<ConversationThread | null>;
+  beginConversation: (
+    promptText: string,
+    explicitImageMode: boolean
+  ) => Promise<ConversationThread | null>;
+  consumePendingSubmission: (threadId: string) => PendingSubmission | null;
+  syncThreadMessages: (
+    threadId: string,
+    messages: UnifiedMessage[]
+  ) => Promise<void>;
+
   editUserMessage: (
     threadId: string,
     messageId: string,
@@ -74,7 +97,8 @@ const DEFAULT_READINESS: ProviderReadiness = {
   groqChatConfigured: false,
   cloudflareImageConfigured: false,
   publicAiEnabled: false,
-  configuredChatModel: CHAT_MODEL_CATALOG[0]?.id ?? "llama-3.3-70b-versatile",
+  configuredChatModel: CHAT_MODEL_CATALOG[0]?.id ?? "openai/gpt-oss-120b",
+  configuredFastModel: CHAT_MODEL_CATALOG[1]?.id ?? "openai/gpt-oss-20b",
   configuredImageModel: "@cf/black-forest-labs/flux-1-schnell",
 };
 
@@ -90,9 +114,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   viewingFixture: false,
   searchQuery: "",
 
-  selectedModelId: CHAT_MODEL_CATALOG[0]?.id ?? "llama-3.3-70b-versatile",
+  selectedModelId: CHAT_MODEL_CATALOG[0]?.id ?? "openai/gpt-oss-120b",
   imageMode: false,
   drafts: {},
+  pendingSubmission: null,
 
   sidebarCollapsed: false,
   mobileSidebarOpen: false,
@@ -150,29 +175,45 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     set((state) => ({
       readiness,
       selectedModelId:
-        state.selectedModelId || readiness.configuredChatModel,
+        state.selectedModelId &&
+        CHAT_MODEL_CATALOG.some((m) => m.id === state.selectedModelId)
+          ? state.selectedModelId
+          : readiness.configuredChatModel,
     })),
 
-  setActiveThreadId: (id) =>
+  setActiveThreadId: (id) => {
+    if (get().activeThreadId !== id && activeStreamAbortHandler) {
+      activeStreamAbortHandler();
+    }
     set({
       activeThreadId: id,
       viewingFixture: false,
       mobileSidebarOpen: false,
-    }),
+    });
+  },
 
-  setViewingFixture: (enabled) =>
+  setViewingFixture: (enabled) => {
+    if (enabled && activeStreamAbortHandler) {
+      activeStreamAbortHandler();
+    }
     set({
       viewingFixture: enabled,
       activeThreadId: enabled ? null : get().activeThreadId,
       mobileSidebarOpen: false,
-    }),
+    });
+  },
 
-  startNewChat: () =>
+  startNewChat: () => {
+    if (activeStreamAbortHandler) {
+      activeStreamAbortHandler();
+    }
     set({
       activeThreadId: null,
       viewingFixture: false,
       mobileSidebarOpen: false,
-    }),
+      pendingSubmission: null,
+    });
+  },
 
   setSearchQuery: (query) => set({ searchQuery: query }),
 
@@ -198,63 +239,122 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     });
   },
 
-  submitUserMessage: async (promptText) => {
+  beginConversation: async (promptText, explicitImageMode) => {
     const trimmed = promptText.trim();
     if (!trimmed) {
       return null;
     }
 
-    const { activeThreadId, threads, selectedModelId } = get();
-    const draftKey = activeThreadId ?? "home";
-    let updatedThread: ConversationThread;
+    const now = new Date().toISOString();
+    const threadId = createStableId("thr");
+    const selectedModelId = get().selectedModelId;
 
-    if (activeThreadId) {
-      const existing = threads.find((t) => t.id === activeThreadId);
-      if (existing) {
-        updatedThread = appendUserMessageToThread(existing, trimmed);
-      } else {
-        updatedThread = createConversationThread({
-          initialPrompt: trimmed,
-          preferredChatModelId: selectedModelId,
-        }).thread;
-      }
-    } else {
-      updatedThread = createConversationThread({
-        initialPrompt: trimmed,
-        preferredChatModelId: selectedModelId,
-      }).thread;
-    }
+    const initialMessages: UnifiedMessage[] = explicitImageMode
+      ? [
+          {
+            id: createStableId("msg"),
+            threadId,
+            role: "user",
+            parts: [{ kind: "text", text: trimmed }],
+            status: "completed",
+            createdAt: now,
+          },
+        ]
+      : [];
 
-    const nextThreads = [
-      updatedThread,
-      ...threads.filter((t) => t.id !== updatedThread.id),
-    ];
+    const thread: ConversationThread = {
+      id: threadId,
+      title: deriveThreadTitle(trimmed),
+      pinned: false,
+      createdAt: now,
+      updatedAt: now,
+      messages: initialMessages,
+      preferredChatModelId: selectedModelId,
+    };
 
     set((state) => {
       const nextDrafts = { ...state.drafts };
-      delete nextDrafts[draftKey];
+      delete nextDrafts.home;
       return {
-        threads: nextThreads,
-        activeThreadId: updatedThread.id,
-        hydratedNowIso: updatedThread.updatedAt,
+        threads: [thread, ...state.threads],
+        activeThreadId: thread.id,
+        hydratedNowIso: now,
         viewingFixture: false,
         drafts: nextDrafts,
+        pendingSubmission: explicitImageMode
+          ? null
+          : {
+              threadId: thread.id,
+              promptText: trimmed,
+              modelId: selectedModelId,
+              explicitImageMode: false,
+            },
       };
     });
 
     try {
       await Promise.all([
-        conversationRepository.saveThread(updatedThread),
-        conversationRepository.deleteDraft(draftKey),
+        conversationRepository.saveThread(thread),
+        conversationRepository.deleteDraft("home"),
       ]);
     } catch {
       set({
         storageError:
-          "Unable to persist this update to IndexedDB; changes remain active in memory.",
+          "Unable to persist this conversation to IndexedDB; it remains active in memory.",
       });
     }
 
-    return updatedThread;
+    return thread;
+  },
+
+  consumePendingSubmission: (threadId) => {
+    const current = get().pendingSubmission;
+    if (!current || current.threadId !== threadId) {
+      return null;
+    }
+    set({ pendingSubmission: null });
+    return current;
+  },
+
+  syncThreadMessages: async (threadId, messages) => {
+    const existing = get().threads.find((t) => t.id === threadId);
+    if (!existing) {
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const firstUserText =
+      messages
+        .find((m) => m.role === "user")
+        ?.parts.find((p) => p.kind === "text")?.text ?? "";
+
+    const updatedThread: ConversationThread = {
+      ...existing,
+      title:
+        existing.title === "New conversation" && firstUserText
+          ? deriveThreadTitle(firstUserText)
+          : existing.title,
+      updatedAt: now,
+      preferredChatModelId: get().selectedModelId,
+      messages,
+    };
+
+    set((state) => ({
+      threads: [
+        updatedThread,
+        ...state.threads.filter((t) => t.id !== threadId),
+      ],
+      hydratedNowIso: now,
+    }));
+
+    try {
+      await conversationRepository.saveThread(updatedThread);
+    } catch {
+      set({
+        storageError:
+          "Unable to save updated messages to IndexedDB; changes remain active in memory.",
+      });
+    }
   },
 
   editUserMessage: async (threadId, messageId, nextText) => {
@@ -349,6 +449,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       activeThreadId: null,
       viewingFixture: false,
       drafts: {},
+      pendingSubmission: null,
     });
     try {
       await conversationRepository.clearAllThreads();

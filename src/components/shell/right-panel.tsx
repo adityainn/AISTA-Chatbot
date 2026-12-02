@@ -1,9 +1,10 @@
 "use client";
 
 import * as React from "react";
-import { Cpu, Database, Image as ImageIcon, Info, X } from "lucide-react";
+import { Cpu, Database, Gauge, Image as ImageIcon, Info, X } from "lucide-react";
 import {
   CHAT_MODEL_CATALOG,
+  getConfiguredChatModels,
   IMAGE_MODEL_CATALOG,
 } from "@/lib/ai/registry/models";
 import { RICH_CONVERSATION_FIXTURE } from "@/lib/persistence/fixtures";
@@ -51,17 +52,28 @@ export function RightPanel() {
     ? RICH_CONVERSATION_FIXTURE
     : threads.find((t) => t.id === activeThreadId) ?? null;
 
+  const availableModels = getConfiguredChatModels(readiness);
+  const modelCatalog =
+    availableModels.length > 0 ? availableModels : CHAT_MODEL_CATALOG;
+
   const modelSpec =
-    CHAT_MODEL_CATALOG.find((m) => m.id === selectedModelId) ??
-    CHAT_MODEL_CATALOG[0];
+    modelCatalog.find((m) => m.id === selectedModelId) ?? modelCatalog[0];
+
+  const latestMeasuredUsage = activeThread?.messages
+    .slice()
+    .reverse()
+    .find((m) => m.role === "assistant" && m.usage?.measured)?.usage;
 
   const content = (
-    <div className="flex h-full w-80 flex-col border-l border-border bg-surface-sidebar/60 text-foreground">
+    <div className="flex h-full w-80 flex-col border-l border-border bg-surface-sidebar/95 text-foreground lg:bg-surface-sidebar/60">
       <div className="flex h-13 items-center justify-between border-b border-border px-4">
         <div className="flex items-center gap-2 text-xs font-semibold tracking-wide text-foreground">
           {rightPanelMode === "image-settings" ? (
             <>
-              <ImageIcon className="size-3.5 text-brand-accent" aria-hidden="true" />
+              <ImageIcon
+                className="size-3.5 text-brand-accent"
+                aria-hidden="true"
+              />
               <span>Image Engine Specs</span>
             </>
           ) : (
@@ -121,7 +133,10 @@ export function RightPanel() {
           <>
             <div className="rounded-xl border border-border bg-surface-elevated p-3.5">
               <div className="flex items-center gap-2 font-medium text-foreground">
-                <Database className="size-3.5 text-brand-accent" aria-hidden="true" />
+                <Database
+                  className="size-3.5 text-brand-accent"
+                  aria-hidden="true"
+                />
                 <span>Thread Summary</span>
               </div>
               {activeThread ? (
@@ -155,34 +170,96 @@ export function RightPanel() {
                 </dl>
               ) : (
                 <p className="mt-2 text-muted-foreground">
-                  No active conversation selected. Submit a prompt to create a
-                  local thread.
+                  No active conversation selected. Submit a prompt to start
+                  streaming.
                 </p>
               )}
             </div>
 
+            {latestMeasuredUsage ? (
+              <div className="rounded-xl border border-border bg-surface-elevated p-3.5">
+                <div className="flex items-center gap-2 font-medium text-foreground">
+                  <Gauge
+                    className="size-3.5 text-brand-accent"
+                    aria-hidden="true"
+                  />
+                  <span>Latest Turn Telemetry</span>
+                </div>
+                <dl className="mt-2.5 space-y-1.5 text-[11px] text-muted-foreground">
+                  {typeof latestMeasuredUsage.clientVisibleTtftMs ===
+                  "number" ? (
+                    <div className="flex justify-between gap-2">
+                      <dt>Client TTFT</dt>
+                      <dd className="font-mono text-foreground">
+                        {latestMeasuredUsage.clientVisibleTtftMs} ms
+                      </dd>
+                    </div>
+                  ) : null}
+                  {typeof latestMeasuredUsage.providerTtftMs === "number" ? (
+                    <div className="flex justify-between gap-2">
+                      <dt>Provider TTFT</dt>
+                      <dd className="font-mono text-foreground">
+                        {latestMeasuredUsage.providerTtftMs} ms
+                      </dd>
+                    </div>
+                  ) : null}
+                  {typeof latestMeasuredUsage.totalDurationMs === "number" ? (
+                    <div className="flex justify-between gap-2">
+                      <dt>Total duration</dt>
+                      <dd className="font-mono text-foreground">
+                        {latestMeasuredUsage.totalDurationMs} ms
+                      </dd>
+                    </div>
+                  ) : null}
+                  {typeof latestMeasuredUsage.tokensPerSecond === "number" ? (
+                    <div className="flex justify-between gap-2">
+                      <dt>Throughput</dt>
+                      <dd className="font-mono text-foreground">
+                        {latestMeasuredUsage.tokensPerSecond} tok/s
+                      </dd>
+                    </div>
+                  ) : null}
+                  {typeof latestMeasuredUsage.inputTokens === "number" ? (
+                    <div className="flex justify-between gap-2">
+                      <dt>Input / Output tokens</dt>
+                      <dd className="font-mono text-foreground">
+                        {latestMeasuredUsage.inputTokens} /{" "}
+                        {latestMeasuredUsage.outputTokens ?? "—"}
+                      </dd>
+                    </div>
+                  ) : null}
+                </dl>
+              </div>
+            ) : null}
+
             {modelSpec ? (
               <div className="rounded-xl border border-border bg-surface-elevated p-3.5">
                 <div className="flex items-center gap-2 font-medium text-foreground">
-                  <Cpu className="size-3.5 text-brand-accent" aria-hidden="true" />
+                  <Cpu
+                    className="size-3.5 text-brand-accent"
+                    aria-hidden="true"
+                  />
                   <span>Selected Model</span>
                 </div>
                 <p className="mt-2 font-medium text-foreground">
                   {modelSpec.displayName}
                 </p>
+                <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+                  {modelSpec.providerName} · {modelSpec.id}
+                </p>
                 <p className="mt-1 text-muted-foreground">
-                  {modelSpec.providerName} ·{" "}
-                  {Math.round(modelSpec.contextWindowTokens / 1024)}K context
+                  {Math.round(modelSpec.contextWindowTokens / 1024)}K context ·{" "}
+                  {modelSpec.defaultOutputCapTokens} max output/turn
                 </p>
                 <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
                   {modelSpec.freeTierNotes}
                 </p>
                 <p className="mt-2 text-[11px] text-muted-foreground">
-                  Backend status:{" "}
+                  Status:{" "}
                   <span className="font-medium text-foreground">
                     {readiness.groqChatConfigured
-                      ? "Key detected (activates Milestone C)"
-                      : "Pending key (Milestone C)"}
+                      ? "Configured (Groq streaming active)"
+                      : "Pending GROQ_API_KEY in .env.local"}
                   </span>
                 </p>
               </div>

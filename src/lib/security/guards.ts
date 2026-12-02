@@ -4,17 +4,40 @@ import { ProviderError } from "@/lib/ai/errors";
 
 /**
  * Input validation limits and access-control boundaries.
- * Enforces strict request caps to protect Groq's 8,000 TPM free-tier ceiling
- * and prevent unauthenticated public abuse.
+ * Enforces payload bounds, Origin verification, and production fail-closed guards.
  */
 
 export const SECURITY_LIMITS = {
+  maxJsonBodyBytes: 131_072, // 128 KB
   maxPromptChars: 12_000,
-  maxMessagesPerRequest: 40,
+  maxMessagesPerRequest: 48,
   maxImagePromptChars: 2_048,
-  chatRequestTimeoutMs: 30_000,
+  chatRequestTimeoutMs: 120_000,
   imageRequestTimeoutMs: 45_000,
 } as const;
+
+const uiMessagePartSchema = z.object({
+  type: z.string().min(1).max(64),
+  text: z.string().max(SECURITY_LIMITS.maxPromptChars * 2).optional(),
+}).passthrough();
+
+const uiMessageInputSchema = z.object({
+  id: z.string().min(1).max(120).optional(),
+  role: z.enum(["user", "assistant", "system"]),
+  parts: z.array(uiMessagePartSchema).min(1).max(24).optional(),
+  content: z.string().max(SECURITY_LIMITS.maxPromptChars * 2).optional(),
+  metadata: z.unknown().optional(),
+});
+
+export const uiChatRequestSchema = z.object({
+  id: z.string().max(120).optional(),
+  modelId: z.string().min(1).max(120).optional(),
+  explicitImageMode: z.boolean().optional().default(false),
+  messages: z
+    .array(uiMessageInputSchema)
+    .min(1)
+    .max(SECURITY_LIMITS.maxMessagesPerRequest),
+});
 
 export const chatRequestSchema = z.object({
   modelId: z.string().min(1).max(120).optional(),
@@ -50,16 +73,85 @@ export interface RateLimiter {
 }
 
 /**
- * Blocks public production access to AI endpoints until authentication,
- * persistent quotas, and abuse controls are explicitly enabled.
+ * Extracts a client identifier from request headers without leaking secrets.
  */
-export function assertAiEndpointAuthorized(): void {
+export function getClientRateLimitKey(req: Request): string {
+  const forwarded = req.headers.get("x-forwarded-for");
+  if (forwarded) {
+    const firstIp = forwarded.split(",")[0]?.trim();
+    if (firstIp) {
+      return firstIp;
+    }
+  }
+  const realIp = req.headers.get("x-real-ip")?.trim();
+  if (realIp) {
+    return realIp;
+  }
+  return "local-client";
+}
+
+function assertSameOriginIfPresent(req: Request): void {
+  const origin = req.headers.get("origin");
+  if (!origin) {
+    return;
+  }
+
+  const host = req.headers.get("host");
+  if (!host) {
+    return;
+  }
+
+  try {
+    const parsedOrigin = new URL(origin);
+    if (parsedOrigin.host !== host) {
+      throw new ProviderError({
+        code: "PUBLIC_ACCESS_DISABLED",
+        statusCode: 403,
+        message: "Cross-origin requests to AI endpoints are not permitted.",
+        retryable: false,
+      });
+    }
+  } catch (err) {
+    if (err instanceof ProviderError) {
+      throw err;
+    }
+    throw new ProviderError({
+      code: "INVALID_INPUT",
+      statusCode: 400,
+      message: "Invalid request Origin header.",
+      retryable: false,
+    });
+  }
+}
+
+/**
+ * Enforces explicit local development authorization and fail-closed production protection.
+ * Does not rely exclusively on NODE_ENV.
+ */
+export function assertAiEndpointAuthorized(req?: Request): void {
   const env = getServerEnv();
-  if (env.NODE_ENV === "production" && !env.AISTA_ENABLE_PUBLIC_AI) {
+
+  if (req) {
+    assertSameOriginIfPresent(req);
+  }
+
+  if (env.NODE_ENV === "production") {
+    if (!env.AISTA_ENABLE_PUBLIC_AI) {
+      throw new ProviderError({
+        code: "PUBLIC_ACCESS_DISABLED",
+        message:
+          "Public AI access is disabled until user authentication, distributed quotas, and moderation are enabled.",
+        retryable: false,
+      });
+    }
+    return;
+  }
+
+  if (!env.AISTA_DEV_ALLOW_LOCAL_AI) {
     throw new ProviderError({
       code: "PUBLIC_ACCESS_DISABLED",
       message:
-        "Public AI access is disabled until authentication and usage quotas are active.",
+        "Local AI endpoint execution is disabled by AISTA_DEV_ALLOW_LOCAL_AI=false.",
       retryable: false,
     });
   }

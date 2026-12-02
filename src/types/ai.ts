@@ -21,6 +21,11 @@ export interface TextPart {
   text: string;
 }
 
+export interface ReasoningPart {
+  kind: "reasoning";
+  text: string;
+}
+
 export interface CodeBlockPart {
   kind: "code";
   language: string;
@@ -48,6 +53,21 @@ export interface ImagePart {
   errorMessage?: string;
 }
 
+export interface ToolInvocationPart {
+  kind: "tool_invocation";
+  toolCallId: string;
+  toolName: string;
+  state: "pending" | "completed" | "error";
+  inputSummary?: string;
+}
+
+export interface ToolResultPart {
+  kind: "tool_result";
+  toolCallId: string;
+  toolName: string;
+  outputSummary: string;
+}
+
 export interface AttachmentPart {
   kind: "attachment";
   attachmentId: string;
@@ -59,9 +79,12 @@ export interface AttachmentPart {
 
 export type MessagePart =
   | TextPart
+  | ReasoningPart
   | CodeBlockPart
   | MathPart
   | ImagePart
+  | ToolInvocationPart
+  | ToolResultPart
   | AttachmentPart;
 
 /**
@@ -70,11 +93,17 @@ export type MessagePart =
 export interface UsageMetadata {
   providerId?: string;
   modelId?: string;
+  clientVisibleTtftMs?: number;
+  providerTtftMs?: number;
   ttftMs?: number;
   totalDurationMs?: number;
   tokensPerSecond?: number;
   promptTokens?: number;
   completionTokens?: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  finishReason?: string;
+  cancelled?: boolean;
   measured: boolean;
 }
 
@@ -90,6 +119,7 @@ export interface UnifiedMessage {
   error?: {
     code: string;
     message: string;
+    retryable?: boolean;
   };
 }
 
@@ -121,6 +151,7 @@ export interface ImageCreationRecord {
 export type StreamEvent =
   | { type: "status"; status: GenerationStatus }
   | { type: "token"; text: string }
+  | { type: "reasoning"; text: string }
   | {
       type: "image_status";
       imageId: string;

@@ -2,7 +2,10 @@
 
 import * as React from "react";
 import { Check, ChevronDown, Cpu } from "lucide-react";
-import { CHAT_MODEL_CATALOG } from "@/lib/ai/registry/models";
+import {
+  CHAT_MODEL_CATALOG,
+  getConfiguredChatModels,
+} from "@/lib/ai/registry/models";
 import { cn } from "@/lib/utils";
 import { useWorkspaceStore } from "@/stores/workspace-store";
 
@@ -13,7 +16,8 @@ interface ModelSelectorProps {
 }
 
 /**
- * Displays verified catalog models with authentic provider attribution and readiness status.
+ * Displays configured models with factual provider & underlying model identity.
+ * When GROQ_API_KEY is not configured, shows an honest pending-configuration state.
  */
 export function ModelSelector({
   compact = false,
@@ -27,9 +31,16 @@ export function ModelSelector({
   const setSelectedModelId = useWorkspaceStore((s) => s.setSelectedModelId);
   const readiness = useWorkspaceStore((s) => s.readiness);
 
+  const configuredModels = React.useMemo(
+    () => getConfiguredChatModels(readiness),
+    [readiness]
+  );
+
+  const displayList =
+    configuredModels.length > 0 ? configuredModels : CHAT_MODEL_CATALOG;
+
   const selectedModel =
-    CHAT_MODEL_CATALOG.find((m) => m.id === selectedModelId) ??
-    CHAT_MODEL_CATALOG[0];
+    displayList.find((m) => m.id === selectedModelId) ?? displayList[0];
 
   React.useEffect(() => {
     if (!open) {
@@ -66,12 +77,16 @@ export function ModelSelector({
         aria-label="Select AI model"
         className={cn(
           "inline-flex items-center gap-1.5 rounded-lg border border-transparent text-xs font-medium text-muted-foreground transition-colors hover:border-border hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
-          compact ? "h-8 px-2.5" : "h-9 border-border bg-surface-elevated px-3 text-foreground"
+          compact
+            ? "h-8 px-2.5"
+            : "h-9 border-border bg-surface-elevated px-3 text-foreground"
         )}
       >
         <Cpu className="size-3.5 shrink-0 text-brand-accent" aria-hidden="true" />
-        <span className="max-w-[150px] truncate sm:max-w-[200px]">
-          {selectedModel?.displayName ?? "Select model"}
+        <span className="max-w-[160px] truncate sm:max-w-[230px]">
+          {readiness.groqChatConfigured
+            ? (selectedModel?.displayName ?? "Select model")
+            : "No key configured"}
         </span>
         <ChevronDown
           className={cn(
@@ -87,7 +102,7 @@ export function ModelSelector({
           role="listbox"
           aria-label="Available models"
           className={cn(
-            "absolute left-0 z-40 w-72 rounded-xl border border-border bg-surface-elevated p-1.5 shadow-lg sm:w-80",
+            "absolute left-0 z-40 w-76 rounded-xl border border-border bg-surface-elevated p-1.5 shadow-lg sm:w-84",
             placement === "bottom" ? "top-full mt-2" : "bottom-full mb-2"
           )}
         >
@@ -95,12 +110,21 @@ export function ModelSelector({
             <span>Groq Language Models</span>
             <span className="shrink-0 whitespace-nowrap rounded border border-border bg-surface-main px-1.5 py-0.5 text-[10px]">
               {readiness.groqChatConfigured
-                ? "Key detected · Milestone C"
-                : "Milestone C"}
+                ? `${configuredModels.length} configured`
+                : "Pending GROQ_API_KEY"}
             </span>
           </div>
+
+          {!readiness.groqChatConfigured ? (
+            <p className="mx-2 my-1.5 rounded-lg border border-border/70 bg-surface-main px-2.5 py-2 text-[11px] leading-relaxed text-muted-foreground">
+              Add <code className="font-mono text-foreground">GROQ_API_KEY</code>{" "}
+              to <code className="font-mono text-foreground">.env.local</code>{" "}
+              and restart the server to activate live streaming.
+            </p>
+          ) : null}
+
           <div className="mt-1 space-y-0.5">
-            {CHAT_MODEL_CATALOG.map((model) => {
+            {displayList.map((model) => {
               const isSelected = model.id === selectedModel?.id;
               return (
                 <button
@@ -126,9 +150,9 @@ export function ModelSelector({
                     <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
                       {model.description}
                     </p>
-                    <p className="mt-1 text-[10px] text-muted-foreground/80">
-                      {model.providerName} ·{" "}
-                      {Math.round(model.contextWindowTokens / 1024)}K context
+                    <p className="mt-1 font-mono text-[10px] text-muted-foreground/85">
+                      {model.providerName} · {model.id} ·{" "}
+                      {Math.round(model.contextWindowTokens / 1024)}K ctx
                     </p>
                   </div>
                   {isSelected ? (

@@ -2,27 +2,26 @@
 
 **Think. Create. Explore.**
 
-AISTA is a minimalist, high-speed multimodal AI platform built with Next.js App Router, TypeScript, Tailwind CSS, and `shadcn/ui`, designed for intelligent streaming conversations and real AI image generation within one unified workspace.
+AISTA is a minimalist, high-speed multimodal AI platform built with Next.js App Router, TypeScript, Tailwind CSS, `shadcn/ui`, and the Vercel AI SDK, combining real-time streaming Groq conversations with a dedicated AI image studio foundation.
 
-> **Current Status:** **Milestone B — Premium Conversational Interface** completed. Real Groq streaming (Milestone C) and Cloudflare Workers AI image generation (Milestone D) are prepared behind server boundaries and are **not** active or simulated yet.
+> **Current Status:** **Milestone C — Real AI Chat Integration** implemented and verified with automated unit, integration, and Playwright stream-lifecycle tests. **Live Groq end-to-end execution is awaiting local `.env.local` configuration with your `GROQ_API_KEY`.** Image generation (Cloudflare Workers AI) activates in Milestone D.
 
-## Implemented Capabilities (Milestone B)
+## Implemented Capabilities (Milestone C)
 
-- **Three-Area Responsive Shell:** Collapsible desktop/tablet sidebar, mobile navigation drawer, centered conversational workspace, and hidden-by-default contextual right panel (`Details` / `Specs`).
-- **Sidebar & Local History:** *New Chat*, real-time conversation search, *Chat / Explore / AI Images / My Creations / Library* routes, date-grouped history (*Pinned*, *Today*, *Yesterday*, *Previous 7 days*, *Older*), pin/rename/delete actions, Guest status, Settings & Help dialogs, and Dark (`#141517`) / Light (`#FAFAF8`) / System theme switching.
-- **Welcome & Prompt Composer:** Centered *"What can I help you with?"* welcome state, compact starter suggestions, auto-expanding composer (`Enter` submit, `Shift + Enter` newline), draft persistence, Image mode toggle, model selector (`CHAT_MODEL_CATALOG`), and honestly disabled unavailable tools (attachments, voice, web search, document analysis).
-- **Rich Message Rendering:** Lazy-loaded Shiki syntax-highlighted code blocks, GFM tables, KaTeX mathematical expressions, blockquotes, safe link filtering, inline user message editing, copy controls, and clearly labeled UI sample fixture preview (`/?fixture=active`).
-- **Dedicated AI Images Foundation (`/images`):** *Create with AISTA* composer, aspect ratio/style controls, empty *My Creations* state, and clearly labeled sample masonry gallery + full-screen lightbox preview.
-- **IndexedDB Persistence:** Versioned local `IndexedDbConversationRepository` (`aista_workspace`) storing threads and drafts in the browser without storing secrets.
-
-## Stack
-
-- **Framework:** Next.js `16.4.6` (App Router, Turbopack) + React `19.3.0`
-- **Language:** TypeScript (`strict: true`)
-- **Styling & UI:** Tailwind CSS `4.3.3`, `shadcn/ui` (`base-nova`), Lucide React, Geist typography, `next-themes`
-- **State & Persistence:** Zustand `5.1.0`, IndexedDB (`ConversationRepository`)
-- **Rich Rendering:** `react-markdown`, `remark-gfm`, `remark-math`, `rehype-katex`, `katex`, lazy `shiki/bundle/web`
-- **Validation & Testing:** Zod `4.6.7`, Vitest, React Testing Library, `fake-indexeddb`, Playwright (Chromium)
+- **Real-Time Streaming Chat Backend (`/api/chat` & `/api/health/models`):**
+  - Powered by Vercel AI SDK (`ai`, `@ai-sdk/react`, `@ai-sdk/groq`) via `GroqChatAdapter` using `streamText` + `toUIMessageStreamResponse()`.
+  - Verified active Groq models configured in `src/lib/ai/registry/models.ts`:
+    - **AISTA Advanced (`openai/gpt-oss-120b`):** Flagship open-weight reasoning, coding, and mathematical analysis (`131,072` context window, `65,536` max completion).
+    - **AISTA Fast (`openai/gpt-oss-20b`):** Ultra-low-latency everyday chat (`131,072` context window, `65,536` max completion; official Groq replacement for deprecated Llama 3.1 8B Instant).
+  - Centralized versioned AISTA system prompt (`src/lib/ai/prompts/system-prompt.ts`) kept separate from user messages.
+  - Chronological multi-turn context trimmer (`src/lib/ai/context/context-manager.ts`) respecting configurable input budgets and reserved output tokens.
+- **Full Streaming Chat Lifecycle:**
+  - Immediate user message display, progressive streaming updates, **Stop** generation (preserving partial responses), **Regenerate**, **Retry**, and **Edit & Resubmit**.
+  - Safe conversation switching mid-stream and automatic IndexedDB persistence.
+  - Unobtrusive **Metrics** popover displaying actual measured client visible TTFT, server provider TTFT, total duration, input/output tokens, and tokens/sec when available.
+- **Security & Free-Tier Protection:**
+  - Server-only Zod env parsing (`src/lib/ai/config.ts`), server-side model allowlisting, Origin checks, fail-closed production guard (`AISTA_ENABLE_PUBLIC_AI=false`), 128 KB payload limit, sliding-window rate limiter + concurrent stream slots (`src/lib/security/rate-limiter.ts`), and normalized safe errors (`src/lib/ai/errors.ts`).
+  - Image mode selected during Milestone C never routes to Groq and clearly informs the user that Cloudflare Workers AI activates in Milestone D.
 
 ## Quick Start (Local Development)
 
@@ -30,10 +29,11 @@ AISTA is a minimalist, high-speed multimodal AI platform built with Next.js App 
    ```bash
    npm install
    ```
-2. **Optional environment setup (for upcoming Milestones C & D):**
+2. **Configure Groq credentials locally (required for live AI streaming):**
    ```bash
    cp .env.example .env.local
    ```
+   Open `.env.local` and set `GROQ_API_KEY` to your Groq API key (never commit `.env.local`).
 3. **Run the development server:**
    ```bash
    npm run dev
@@ -57,7 +57,7 @@ npm run test:e2e
 - [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) — Modular monolith layers and persistence
 - [docs/DESIGN_SYSTEM.md](./docs/DESIGN_SYSTEM.md) — Color tokens, typography, accessibility
 - [docs/PROVIDER_STRATEGY.md](./docs/PROVIDER_STRATEGY.md) — Free-tier verification & limits
-- [docs/SECURITY.md](./docs/SECURITY.md) — Key isolation, input caps, public-access guard
+- [docs/SECURITY.md](./docs/SECURITY.md) — Key isolation, input caps, rate limiting, public guard
 - [docs/ROADMAP.md](./docs/ROADMAP.md) — Milestones A–E plan
 - [docs/PROJECT_STATUS.md](./docs/PROJECT_STATUS.md) — Verified milestone progress
 - [CHANGELOG.md](./CHANGELOG.md) — Release and milestone log

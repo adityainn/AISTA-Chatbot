@@ -8,16 +8,23 @@ import type { ImageAspectRatio } from "@/types/ai";
  */
 
 export type ModelModality = "chat" | "image";
+export type ChatExperienceTier = "fast" | "advanced";
 
 export interface ChatModelSpec {
   id: string;
+  tier: ChatExperienceTier;
+  tierLabel: "AISTA Fast" | "AISTA Advanced";
   providerId: "groq";
   providerName: "Groq";
   displayName: string;
+  underlyingModelName: string;
   description: string;
   modality: "chat";
   contextWindowTokens: number;
   maxCompletionTokens: number;
+  defaultInputBudgetTokens: number;
+  defaultOutputCapTokens: number;
+  reasoningEffort?: "low" | "medium";
   supportsStreaming: true;
   supportsToolCalling: boolean;
   recommendedFor: string;
@@ -40,46 +47,48 @@ export interface ImageModelSpec {
 
 export const CHAT_MODEL_CATALOG: readonly ChatModelSpec[] = [
   {
-    id: "llama-3.3-70b-versatile",
-    providerId: "groq",
-    providerName: "Groq",
-    displayName: "Llama 3.3 70B Versatile",
-    description: "Balanced general-purpose reasoning, coding, and writing.",
-    modality: "chat",
-    contextWindowTokens: 131_072,
-    maxCompletionTokens: 32_768,
-    supportsStreaming: true,
-    supportsToolCalling: true,
-    recommendedFor: "General chat & coding",
-    freeTierNotes: "Groq Free Tier baseline: ~30 RPM / 8,000 TPM / 1,000 RPD.",
-  },
-  {
-    id: "llama-3.1-8b-instant",
-    providerId: "groq",
-    providerName: "Groq",
-    displayName: "Llama 3.1 8B Instant",
-    description: "Ultra-low-latency model optimized for rapid responses.",
-    modality: "chat",
-    contextWindowTokens: 131_072,
-    maxCompletionTokens: 131_072,
-    supportsStreaming: true,
-    supportsToolCalling: true,
-    recommendedFor: "Fast Q&A & lightweight tasks",
-    freeTierNotes: "Groq Free Tier enforced per model at organization level.",
-  },
-  {
     id: "openai/gpt-oss-120b",
+    tier: "advanced",
+    tierLabel: "AISTA Advanced",
     providerId: "groq",
     providerName: "Groq",
-    displayName: "GPT-OSS 120B",
-    description: "Open-weight reasoning model with strong tool-calling and coding.",
+    displayName: "AISTA Advanced · GPT-OSS 120B",
+    underlyingModelName: "OpenAI GPT-OSS 120B",
+    description:
+      "Flagship open-weight reasoning model for coding, math, and technical analysis (~500 tps).",
     modality: "chat",
     contextWindowTokens: 131_072,
     maxCompletionTokens: 65_536,
+    defaultInputBudgetTokens: 6_000,
+    defaultOutputCapTokens: 4_096,
+    reasoningEffort: "medium",
     supportsStreaming: true,
     supportsToolCalling: true,
-    recommendedFor: "Complex reasoning & architecture",
-    freeTierNotes: "Groq Free Tier baseline: ~30 RPM / 8,000 TPM / 1,000 RPD.",
+    recommendedFor: "Complex reasoning, coding & architecture",
+    freeTierNotes:
+      "Groq Free Tier org-level caps per model (typically 30 RPM / 8K TPM / 1K RPD; verify in console.groq.com/settings/limits).",
+  },
+  {
+    id: "openai/gpt-oss-20b",
+    tier: "fast",
+    tierLabel: "AISTA Fast",
+    providerId: "groq",
+    providerName: "Groq",
+    displayName: "AISTA Fast · GPT-OSS 20B",
+    underlyingModelName: "OpenAI GPT-OSS 20B",
+    description:
+      "Ultra-low-latency open-weight model for everyday Q&A, summaries, and quick coding (~1,000 tps).",
+    modality: "chat",
+    contextWindowTokens: 131_072,
+    maxCompletionTokens: 65_536,
+    defaultInputBudgetTokens: 6_000,
+    defaultOutputCapTokens: 3_072,
+    reasoningEffort: "low",
+    supportsStreaming: true,
+    supportsToolCalling: true,
+    recommendedFor: "Low-latency chat & quick explanations",
+    freeTierNotes:
+      "Groq Free Tier org-level caps per model (official migration target replacing deprecated Llama 3.1 8B Instant).",
   },
 ] as const;
 
@@ -122,7 +131,64 @@ export function getConfiguredChatModels(
   if (!readiness.groqChatConfigured) {
     return [];
   }
-  return [...CHAT_MODEL_CATALOG];
+
+  const configuredIds = new Set<string>([
+    ...CHAT_MODEL_CATALOG.map((m) => m.id),
+    readiness.configuredChatModel,
+    readiness.configuredFastModel,
+  ]);
+
+  const results: ChatModelSpec[] = [...CHAT_MODEL_CATALOG];
+
+  for (const extraId of configuredIds) {
+    if (!results.some((m) => m.id === extraId)) {
+      results.push({
+        id: extraId,
+        tier: "advanced",
+        tierLabel: "AISTA Advanced",
+        providerId: "groq",
+        providerName: "Groq",
+        displayName: `Custom Groq · ${extraId}`,
+        underlyingModelName: extraId,
+        description: "Custom Groq model configured via server environment.",
+        modality: "chat",
+        contextWindowTokens: 32_768,
+        maxCompletionTokens: 8_192,
+        defaultInputBudgetTokens: 6_000,
+        defaultOutputCapTokens: 4_096,
+        supportsStreaming: true,
+        supportsToolCalling: true,
+        recommendedFor: "Configured server override",
+        freeTierNotes: "Rate limits depend on Groq organization account tier.",
+      });
+    }
+  }
+
+  return results;
+}
+
+export function resolveAllowlistedChatModel(
+  requestedModelId: string | undefined,
+  readiness: ProviderReadiness
+): ChatModelSpec | null {
+  const configured = getConfiguredChatModels(readiness);
+  if (configured.length === 0) {
+    return null;
+  }
+
+  if (requestedModelId) {
+    const match = configured.find((m) => m.id === requestedModelId);
+    if (match) {
+      return match;
+    }
+    return null;
+  }
+
+  return (
+    configured.find((m) => m.id === readiness.configuredChatModel) ??
+    configured[0] ??
+    null
+  );
 }
 
 export function getConfiguredImageModels(

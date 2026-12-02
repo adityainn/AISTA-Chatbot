@@ -45,6 +45,32 @@ export function WorkspaceShell({ readiness, children }: WorkspaceShellProps) {
   React.useEffect(() => {
     setReadiness(readiness);
     void hydrate();
+
+    let cancelled = false;
+    fetch("/api/health/models", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data || typeof data !== "object") {
+          return;
+        }
+        setReadiness({
+          ...readiness,
+          groqChatConfigured: Boolean(data.chatConfigured),
+          cloudflareImageConfigured: Boolean(data.imageConfigured),
+          publicAiEnabled: Boolean(data.publicAiEnabled),
+          configuredChatModel:
+            typeof data.defaultChatModelId === "string"
+              ? data.defaultChatModelId
+              : readiness.configuredChatModel,
+        });
+      })
+      .catch(() => {
+        // Keep server-injected readiness fallback if health endpoint is unreachable.
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [readiness, setReadiness, hydrate]);
 
   React.useEffect(() => {

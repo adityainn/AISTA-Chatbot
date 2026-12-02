@@ -1,19 +1,18 @@
 # AISTA — Project Status
 
-**Active Milestone:** Milestone B — Premium Conversational Interface (`Complete — Awaiting Review`)
+**Active Milestone:** Milestone C — Real AI Chat Integration (`Implemented — Awaiting Live .env.local Key Verification`)
 
 ## Component Status Matrix
 
 | Area | Status | Notes |
 | :--- | :--- | :--- |
-| Next.js 16 App Router + TypeScript strict | Implemented | Configured in `tsconfig.json` and `package.json` |
-| Tailwind v4 + shadcn/ui + Geist Fonts | Implemented | `src/app/globals.css`, `components.json`, `Button`, `Modal` |
-| Dark (`#141517`) / Light (`#FAFAF8`) / System Theme | Implemented | `ThemeProvider`, `ThemeToggle`, sidebar switcher |
-| Three-Area Shell & Responsive Drawers | Implemented | Collapsible desktop sidebar, mobile drawer, hidden-by-default right panel |
-| IndexedDB `ConversationRepository` | Implemented | Versioned `aista_workspace` store for threads & drafts |
-| Welcome Screen & Adaptive Prompt Composer | Implemented | Drafts, Enter/Shift+Enter, Image mode, disabled unavailable tools |
-| Rich Message Rendering (Markdown/Code/KaTeX) | Implemented | Lazy Shiki `codeToTokens`, GFM tables, KaTeX math, safe links, UI fixture |
-| AI Images Studio UI (`/images`) & Masonry Gallery | Implemented | Empty *My Creations* state + clearly labeled optional sample layout |
-| Real Streaming AI Chat (Groq) | Not Started | Scheduled for Milestone C |
+| Next.js 16 App Router + TypeScript strict | Implemented | `16.4.6` Turbopack + React `19.3.0` |
+| Tailwind v4 + shadcn/ui + Dark/Light/System | Implemented | Semantic tokens in `src/app/globals.css` |
+| Three-Area Shell & IndexedDB Persistence | Implemented | `aista_workspace` v1 (`threads`, `drafts`) |
+| Rich Rendering (Markdown/Shiki/KaTeX/Tables) | Implemented | Safe links, lazy Shiki `codeToTokens` |
+| Groq Chat Adapter & System Prompt | Implemented | `openai/gpt-oss-120b` & `openai/gpt-oss-20b` |
+| Streaming `/api/chat` & `/api/health/models` | Implemented | Verified via route tests & E2E stream mocks; awaiting user `.env.local` `GROQ_API_KEY` for live run |
+| Context Budgeting, Telemetry & Rate Limiter | Implemented | Measured TTFT/duration/tokens, sliding-window + concurrency guard |
+| AI Images Studio UI (`/images`) | Implemented | Visual workspace & sample layout preview ready |
 | Real AI Image Generation (Cloudflare Workers AI) | Not Started | Scheduled for Milestone D |
-| Full Acceptance & Latency Benchmarks | Not Started | Scheduled for Milestone E (Milestone B unit + E2E tests active) |
+| Live Groq Acceptance Verification & Final E2E | Pending Key | Requires user `.env.local` `GROQ_API_KEY`; full audit in Milestone E |

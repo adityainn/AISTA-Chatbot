@@ -5,17 +5,24 @@
 - All secrets (`GROQ_API_KEY`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`) live exclusively in `.env.local` (ignored by `.gitignore`).
 - `src/lib/ai/config.ts` throws an immediate runtime error if imported inside browser context (`typeof window !== "undefined"`).
 - No sensitive variable ever uses `NEXT_PUBLIC_`.
-- Error sanitization (`src/lib/ai/errors.ts`) strips upstream stack traces, request headers, and credentials before returning structured errors to the browser.
+- Error normalization (`src/lib/ai/errors.ts`) strips upstream HTTP bodies, headers, API keys, and stack traces before returning `SanitizedClientError` JSON payloads.
 
-## 2. Input & Execution Hardening
+## 2. Endpoint Authorization & Validation
 
-- **Schema Validation:** All API routes validate incoming bodies using strict Zod schemas (`src/lib/security/guards.ts`), bounding prompt lengths (`12,000` chars chat, `2,048` chars image) and message counts (`40` messages).
-- **Timeouts & Cancellation:** Every upstream provider invocation accepts an `AbortSignal` with explicit server-side timeouts (`30s` chat, `45s` image).
-- **Safe Rendering:** Markdown, code blocks, and math rendered in Milestone B/C will prohibit raw unsanitized HTML injection and never execute model-generated code.
+- **`assertAiEndpointAuthorized(req)` (`src/lib/security/guards.ts`):**
+  - Verifies same-origin (`Origin` vs `Host`) on browser fetches.
+  - Fails closed in `production` unless `AISTA_ENABLE_PUBLIC_AI=true` is explicitly configured alongside future auth/quotas.
+  - Enforces explicit `AISTA_DEV_ALLOW_LOCAL_AI=true` check in development rather than relying solely on `NODE_ENV`.
+- **Payload & Model Validation:**
+  - `POST /api/chat` enforces a `128 KB` max body size, Zod schema validation (`uiChatRequestSchema`), and server-side model allowlisting (`resolveAllowlistedChatModel`).
+  - Explicit image mode requests are blocked cleanly (`501`) before reaching Groq.
 
-## 3. Public Access Guardrail
+## 3. Rate Limiting & Concurrency Guard
 
-`assertAiEndpointAuthorized()` blocks AI route execution whenever `NODE_ENV === "production"` and `AISTA_ENABLE_PUBLIC_AI !== "true"`. Public deployment of live AI endpoints remains disabled until:
-1. User authentication (e.g., Supabase Auth) is integrated.
-2. Per-user sliding-window rate limiting and daily token/image quotas are enforced.
-3. Provider abuse/moderation checks and billing alerts are approved by the owner.
+- `SlidingWindowRateLimiter` (`src/lib/security/rate-limiter.ts`) enforces per-client RPM limits (`AISTA_RATE_LIMIT_RPM`, default `20`) and a cap of `3` concurrent active streams per client with guaranteed idempotent slot cleanup.
+- **Important Deployment Note:** The current in-memory limiter is **for local development and single-instance processes only**. Before public multi-instance deployment, it must be replaced with a distributed rate-limit store (such as Redis/Upstash) and user authentication.
+
+## 4. Untrusted Content Rendering
+
+- `MarkdownRenderer` leaves raw HTML disabled and permits only `https:`, `http:`, `mailto:`, `#`, and `/` links.
+- `CodeBlock` renders Shiki tokens into React `<span>` elements without `dangerouslySetInnerHTML`.

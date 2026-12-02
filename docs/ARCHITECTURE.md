@@ -2,47 +2,36 @@
 
 ## 1. Modular Monolith Design
 
-AISTA uses a Next.js App Router modular monolith so frontend UI, server orchestration, provider integrations, security guards, and storage adapters stay strictly decoupled:
+AISTA separates browser UI, HTTP streaming boundaries, orchestration, providers, security, and storage:
 
 ```text
 Browser UI (Client Components)
   ├── ThemeProvider / ThemeToggle
   ├── Layout Shell (WorkspaceShell, AppSidebar, RightPanel, Modals)
-  ├── Chat Workspace (WelcomeScreen, PromptComposer, MessageItem, MarkdownRenderer)
+  ├── Chat Workspace (WelcomeScreen, ActiveChatSession via @ai-sdk/react useChat)
   ├── Lazy DynamicCodeBlock (shiki/bundle/web codeToTokens via next/dynamic)
   └── AI Images Studio & MasonryGallery (/images, /creations, /explore, /library)
           │
-          ▼  (Local Persistence via Zustand + IndexedDbConversationRepository)
-          │  (Milestone C/D HTTP Streaming & Generation — No Provider SDK types in UI)
-Next.js App Router API Routes (Server-Only)
-  ├── [Milestone C] POST /api/chat
+          ▼  (DefaultChatTransport -> POST /api/chat & GET /api/health/models)
+Next.js App Router Route Handlers (Server-Only)
+  ├── POST /api/chat          (Vercel AI SDK toUIMessageStreamResponse)
+  ├── GET  /api/health/models (Dynamic non-secret readiness check via connection())
   └── [Milestone D] POST /api/images
           │
           ▼
-AI Orchestration Layer (src/lib/ai/)
-  ├── Security Guards & Rate Limiting (src/lib/security/)
-  ├── Multimodal Intent Router (src/lib/ai/router/)
-  ├── Model & Capability Registry (src/lib/ai/registry/)
-  ├── Chat Provider Adapters (src/lib/ai/providers/chat/)
-  └── Image Provider Adapters (src/lib/ai/providers/image/)
+AI Orchestration & Security Layer (src/lib/)
+  ├── Security Guards & Sliding-Window Rate Limiter (src/lib/security/)
+  ├── AISTA System Intelligence (src/lib/ai/prompts/system-prompt.ts)
+  ├── Chronological Context Budget Manager (src/lib/ai/context/context-manager.ts)
+  ├── Model & Capability Registry (src/lib/ai/registry/models.ts)
+  ├── Chat Provider Adapters (GroqChatAdapter via @ai-sdk/groq)
+  └── [Milestone D] Intent Router & CloudflareImageAdapter
 ```
 
-## 2. Unified Multimodal Message Model
+## 2. Streaming & Persistence Lifecycle
 
-Defined in `src/types/ai.ts`, every conversation thread stores ordered `UnifiedMessage` entries containing typed `MessagePart` elements:
-
-- `text`: Markdown conversational prose
-- `code`: Language-tagged code blocks
-- `math`: Inline or display mathematical expressions
-- `image`: Prompt, generation status (`pending | ready | error`), dimensions, aspect ratio, provider/model metadata, and image URI
-- `attachment`: Forward-compatible descriptor for future document/reference uploads (`status: "unsupported"` until enabled)
-
-## 3. Persistence & Evolution Path
-
-- **MVP Local Storage:** `ConversationRepository` and `CreationStorage` interfaces will be backed by **IndexedDB** in Milestones B and D to support multi-megabyte generated images and offline thread history cleanly.
-- **Future Cloud Persistence:** The repository interfaces allow adding **Supabase Auth**, **Supabase PostgreSQL**, and **Supabase Storage** without changing UI components.
-
-## 4. Next.js 16 Considerations
-
-- `next.config.ts` ships with Next.js 16 `cacheComponents: true` and `partialPrefetching: true`.
-- API Route Handlers for `/api/chat` and `/api/images` will exclusively handle `POST` streaming/generation requests (never cached) and enforce `AbortSignal` propagation for clean request cancellation.
+1. User submits a prompt via `WelcomeScreen` or `ActiveChatSession`.
+2. `useWorkspaceStore` creates/updates the local thread in IndexedDB immediately so page reloads never drop user messages.
+3. `useChat` streams tokens over `DefaultChatTransport` from `POST /api/chat` (`Cache-Control: no-store, no-transform`).
+4. Server captures provider first-token timing and token usage via `messageMetadata`; client records visible TTFT and saves the finished or stopped thread to IndexedDB.
+5. `registerActiveStreamStopper` cleanly aborts active streams and preserves partial output when switching conversations mid-stream.

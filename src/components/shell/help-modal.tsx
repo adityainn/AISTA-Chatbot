@@ -21,7 +21,7 @@ export function HelpModal() {
       open={open}
       onClose={() => setOpen(false)}
       title="Help & Platform Overview"
-      description="Keyboard shortcuts and current Milestone B capabilities."
+      description="Keyboard shortcuts and current Milestone C capabilities."
     >
       <div className="space-y-5 text-sm">
         <div>
@@ -47,14 +47,15 @@ export function HelpModal() {
         <div className="border-t border-border/70 pt-4">
           <div className="flex items-center gap-2 font-medium text-foreground">
             <Sparkles className="size-4 text-brand-accent" aria-hidden="true" />
-            <span>Milestone B Status</span>
+            <span>Milestone C Status</span>
           </div>
           <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
-            The conversational shell, IndexedDB local history, adaptive composer,
-            rich Markdown/KaTeX/code renderers, and AI Images visual workspace are
-            active. Real Groq streaming (Milestone C) and Cloudflare Workers AI
-            image generation (Milestone D) are prepared behind server boundaries
-            and are not simulated.
+            Real-time Groq conversational streaming, multi-turn context
+            management, stop/regenerate/edit-and-resubmit controls, and measured
+            performance telemetry are active when{" "}
+            <code className="font-mono text-foreground">GROQ_API_KEY</code> is
+            configured in <code className="font-mono text-foreground">.env.local</code>.
+            Cloudflare Workers AI image generation activates in Milestone D.
           </p>
         </div>
       </div>
