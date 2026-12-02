@@ -47,15 +47,23 @@ export function HelpModal() {
         <div className="border-t border-border/70 pt-4">
           <div className="flex items-center gap-2 font-medium text-foreground">
             <Sparkles className="size-4 text-brand-accent" aria-hidden="true" />
-            <span>Milestone C Status</span>
+            <span>Multimodal Engine (Milestone D)</span>
           </div>
           <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
-            Real-time Groq conversational streaming, multi-turn context
-            management, stop/regenerate/edit-and-resubmit controls, and measured
-            performance telemetry are active when{" "}
-            <code className="font-mono text-foreground">GROQ_API_KEY</code> is
-            configured in <code className="font-mono text-foreground">.env.local</code>.
-            Cloudflare Workers AI image generation activates in Milestone D.
+            Real-time Groq conversational streaming (
+            <code className="font-mono text-foreground">GROQ_API_KEY</code>) and
+            Cloudflare Workers AI image generation (
+            <code className="font-mono text-foreground">
+              CLOUDFLARE_ACCOUNT_ID
+            </code>{" "}
+            and{" "}
+            <code className="font-mono text-foreground">
+              CLOUDFLARE_API_TOKEN
+            </code>
+            ) run server-side from{" "}
+            <code className="font-mono text-foreground">.env.local</code>.
+            Conversations, generated image Blobs, and My Creations persist
+            locally in IndexedDB.
           </p>
         </div>
       </div>

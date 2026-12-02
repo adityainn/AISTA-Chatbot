@@ -4,6 +4,7 @@ import {
   getConfiguredChatModels,
   getConfiguredImageModels,
 } from "@/lib/ai/registry/models";
+import { localDailyImageQuota } from "@/lib/security/image-safety";
 
 /**
  * Returns safe, non-secret model availability and configuration metadata.
@@ -28,6 +29,12 @@ export async function GET() {
           chatModels[0]?.id ??
           null)
         : null,
+      defaultImageModelId: readiness.cloudflareImageConfigured
+        ? (imageModels.find((m) => m.id === readiness.configuredImageModel)
+            ?.id ??
+          imageModels[0]?.id ??
+          null)
+        : null,
       chatModels: chatModels.map((model) => ({
         id: model.id,
         tier: model.tier,
@@ -47,12 +54,26 @@ export async function GET() {
         id: model.id,
         providerName: model.providerName,
         displayName: model.displayName,
+        description: model.description,
+        license: model.license,
+        zeroDataRetention: model.zeroDataRetention,
+        supportsCustomDimensions: model.supportsCustomDimensions,
         supportedAspectRatios: model.supportedAspectRatios,
+        supportsSteps: model.supportsSteps,
+        minSteps: model.minSteps,
+        maxSteps: model.maxSteps,
+        defaultSteps: model.defaultSteps,
+        isHighNeuronCost: model.isHighNeuronCost,
+        freeTierNotes: model.freeTierNotes,
       })),
       limitsPolicy: {
         configuredMaxInputTokens: env.GROQ_MAX_INPUT_TOKENS,
         configuredMaxOutputTokens: env.GROQ_MAX_OUTPUT_TOKENS,
         rateLimitRpm: env.AISTA_RATE_LIMIT_RPM,
+        imageRateLimitRpm: env.CLOUDFLARE_MAX_IMAGE_RPM,
+        dailyImageLocalUsage: localDailyImageQuota.getStatus(
+          env.CLOUDFLARE_DAILY_IMAGE_CAP
+        ),
         rateLimiterMode: "in-memory-dev-only",
       },
     },

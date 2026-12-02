@@ -113,7 +113,7 @@ int binarySearch(const std::vector<int>& nums, int target) {
       parts: [
         {
           kind: "text",
-          text: "Sample multimodal image slot layout (placeholder diagram — real Cloudflare Workers AI generation connects in Milestone D):",
+          text: "Sample multimodal image slot layout (placeholder diagram — configure Cloudflare Workers AI for live image generation):",
         },
         {
           kind: "image",
@@ -125,7 +125,7 @@ int binarySearch(const std::vector<int>& nums, int target) {
           width: 960,
           height: 540,
           aspectRatio: "16:9",
-          modelId: "Sample UI Fixture (Milestone D preview)",
+          modelId: "Sample UI Fixture (layout preview)",
         },
       ],
     },

@@ -4,11 +4,13 @@ import * as React from "react";
 import { Cpu, Database, Gauge, Image as ImageIcon, Info, X } from "lucide-react";
 import {
   CHAT_MODEL_CATALOG,
-  getConfiguredChatModels,
   IMAGE_MODEL_CATALOG,
+  IMAGE_STYLE_PRESETS,
+  getConfiguredChatModels,
 } from "@/lib/ai/registry/models";
 import { RICH_CONVERSATION_FIXTURE } from "@/lib/persistence/fixtures";
 import { useWorkspaceStore } from "@/stores/workspace-store";
+import type { ImageAspectRatio, ImageStylePreset } from "@/types/ai";
 
 function formatShortDate(iso: string): string {
   try {
@@ -29,6 +31,15 @@ export function RightPanel() {
   const activeThreadId = useWorkspaceStore((s) => s.activeThreadId);
   const viewingFixture = useWorkspaceStore((s) => s.viewingFixture);
   const selectedModelId = useWorkspaceStore((s) => s.selectedModelId);
+  const selectedImageModelId = useWorkspaceStore((s) => s.selectedImageModelId);
+  const setSelectedImageModelId = useWorkspaceStore(
+    (s) => s.setSelectedImageModelId
+  );
+  const imageStyle = useWorkspaceStore((s) => s.imageStyle);
+  const setImageStyle = useWorkspaceStore((s) => s.setImageStyle);
+  const imageAspectRatio = useWorkspaceStore((s) => s.imageAspectRatio);
+  const setImageAspectRatio = useWorkspaceStore((s) => s.setImageAspectRatio);
+  const dailyImageLocalUsage = useWorkspaceStore((s) => s.dailyImageLocalUsage);
   const readiness = useWorkspaceStore((s) => s.readiness);
 
   React.useEffect(() => {
@@ -96,15 +107,106 @@ export function RightPanel() {
       <div className="flex-1 space-y-5 overflow-y-auto p-4 text-xs">
         {rightPanelMode === "image-settings" ? (
           <>
-            <div className="space-y-2">
-              <p className="font-medium text-foreground">
-                Cloudflare Workers AI Catalog
-              </p>
-              <p className="leading-relaxed text-muted-foreground">
-                Image generation activates in Milestone D using verified
-                zero-cost Workers AI models (10,000 free Neurons/day).
-              </p>
+            <div className="space-y-3 rounded-xl border border-border bg-surface-elevated p-3.5">
+              <div>
+                <p className="font-medium text-foreground">
+                  Active Chat & Studio Defaults
+                </p>
+                <p className="mt-1 leading-relaxed text-muted-foreground">
+                  Cloudflare Workers AI generates images inside conversations
+                  and the studio (10,000 free Neurons/day pool).
+                </p>
+              </div>
+
+              <div className="space-y-2 border-t border-border/60 pt-2.5">
+                <label className="block text-[11px] font-medium text-muted-foreground">
+                  Image model
+                  <select
+                    value={selectedImageModelId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setSelectedImageModelId(nextId);
+                      const spec = IMAGE_MODEL_CATALOG.find(
+                        (m) => m.id === nextId
+                      );
+                      if (
+                        spec &&
+                        !spec.supportedAspectRatios.includes(imageAspectRatio)
+                      ) {
+                        setImageAspectRatio(
+                          spec.supportedAspectRatios[0] ?? "1:1"
+                        );
+                      }
+                    }}
+                    className="mt-1 h-8 w-full rounded-lg border border-border bg-surface-main px-2 text-xs text-foreground"
+                  >
+                    {IMAGE_MODEL_CATALOG.map((model) => (
+                      <option key={model.id} value={model.id}>
+                        {model.displayName}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="block text-[11px] font-medium text-muted-foreground">
+                  Style preset
+                  <select
+                    value={imageStyle}
+                    onChange={(e) =>
+                      setImageStyle(e.target.value as ImageStylePreset)
+                    }
+                    className="mt-1 h-8 w-full rounded-lg border border-border bg-surface-main px-2 text-xs text-foreground"
+                  >
+                    {IMAGE_STYLE_PRESETS.map((preset) => (
+                      <option key={preset.id} value={preset.id}>
+                        {preset.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <div>
+                  <span className="block text-[11px] font-medium text-muted-foreground">
+                    Aspect ratio
+                  </span>
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    {(["1:1", "16:9", "9:16", "4:3", "3:4"] as ImageAspectRatio[]).map(
+                      (ratio) => {
+                        const activeSpec =
+                          IMAGE_MODEL_CATALOG.find(
+                            (m) => m.id === selectedImageModelId
+                          ) ?? IMAGE_MODEL_CATALOG[0];
+                        const supported =
+                          activeSpec.supportedAspectRatios.includes(ratio);
+                        return (
+                          <button
+                            key={ratio}
+                            type="button"
+                            disabled={!supported}
+                            onClick={() => setImageAspectRatio(ratio)}
+                            className={`h-7 rounded-md border px-2 text-[11px] font-medium ${
+                              imageAspectRatio === ratio && supported
+                                ? "border-brand-accent bg-surface-main text-brand-accent"
+                                : "border-border bg-surface-main text-muted-foreground hover:text-foreground"
+                            } disabled:cursor-not-allowed disabled:opacity-40`}
+                          >
+                            {ratio}
+                          </button>
+                        );
+                      }
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {dailyImageLocalUsage ? (
+                <p className="border-t border-border/60 pt-2 text-[11px] text-muted-foreground">
+                  Process-local safety cap: {dailyImageLocalUsage.localCountToday}/
+                  {dailyImageLocalUsage.configuredLocalCap} runs today
+                </p>
+              ) : null}
             </div>
+
             <div className="space-y-2.5">
               {IMAGE_MODEL_CATALOG.map((model) => (
                 <div
@@ -123,7 +225,8 @@ export function RightPanel() {
                     {model.description}
                   </p>
                   <p className="mt-2 text-[11px] text-muted-foreground">
-                    Aspect ratios: {model.supportedAspectRatios.join(", ")}
+                    Aspect ratios: {model.supportedAspectRatios.join(", ")} ·{" "}
+                    {model.minSteps}–{model.maxSteps} steps
                   </p>
                 </div>
               ))}

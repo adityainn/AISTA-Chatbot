@@ -42,6 +42,9 @@ const serverEnvSchema = z.object({
   CLOUDFLARE_IMAGE_MODEL: optionalNonEmptyString.default(
     "@cf/black-forest-labs/flux-1-schnell"
   ),
+  CLOUDFLARE_IMAGE_TIMEOUT_MS: optionalPositiveInt(45_000, 180_000),
+  CLOUDFLARE_MAX_IMAGE_RPM: optionalPositiveInt(10, 120),
+  CLOUDFLARE_DAILY_IMAGE_CAP: optionalPositiveInt(25, 1_000),
   AISTA_ENABLE_PUBLIC_AI: z
     .enum(["true", "false"])
     .optional()
@@ -79,6 +82,9 @@ export function getServerEnv(): ServerEnvConfig {
     CLOUDFLARE_ACCOUNT_ID: process.env.CLOUDFLARE_ACCOUNT_ID,
     CLOUDFLARE_API_TOKEN: process.env.CLOUDFLARE_API_TOKEN,
     CLOUDFLARE_IMAGE_MODEL: process.env.CLOUDFLARE_IMAGE_MODEL,
+    CLOUDFLARE_IMAGE_TIMEOUT_MS: process.env.CLOUDFLARE_IMAGE_TIMEOUT_MS,
+    CLOUDFLARE_MAX_IMAGE_RPM: process.env.CLOUDFLARE_MAX_IMAGE_RPM,
+    CLOUDFLARE_DAILY_IMAGE_CAP: process.env.CLOUDFLARE_DAILY_IMAGE_CAP,
     AISTA_ENABLE_PUBLIC_AI: process.env.AISTA_ENABLE_PUBLIC_AI,
     AISTA_DEV_ALLOW_LOCAL_AI: process.env.AISTA_DEV_ALLOW_LOCAL_AI,
     AISTA_RATE_LIMIT_RPM: process.env.AISTA_RATE_LIMIT_RPM,
@@ -95,6 +101,9 @@ export function getServerEnv(): ServerEnvConfig {
       CLOUDFLARE_ACCOUNT_ID: undefined,
       CLOUDFLARE_API_TOKEN: undefined,
       CLOUDFLARE_IMAGE_MODEL: "@cf/black-forest-labs/flux-1-schnell",
+      CLOUDFLARE_IMAGE_TIMEOUT_MS: 45_000,
+      CLOUDFLARE_MAX_IMAGE_RPM: 10,
+      CLOUDFLARE_DAILY_IMAGE_CAP: 25,
       AISTA_ENABLE_PUBLIC_AI: false,
       AISTA_DEV_ALLOW_LOCAL_AI: true,
       AISTA_RATE_LIMIT_RPM: 20,

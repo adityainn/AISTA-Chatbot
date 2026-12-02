@@ -57,9 +57,35 @@ export const imageRequestSchema = z.object({
   prompt: z.string().trim().min(1).max(SECURITY_LIMITS.maxImagePromptChars),
   modelId: z.string().min(1).max(120).optional(),
   aspectRatio: z.enum(["1:1", "16:9", "9:16", "4:3", "3:4"]).optional(),
-  style: z.string().trim().max(80).optional(),
+  style: z
+    .enum([
+      "None",
+      "Photorealistic",
+      "Cinematic",
+      "Digital art",
+      "Anime",
+      "Illustration",
+      "Architectural",
+      "Minimalist",
+      "3D render",
+    ])
+    .optional(),
   steps: z.number().int().min(1).max(40).optional(),
   seed: z.number().int().nonnegative().optional(),
+});
+
+export const intentRequestSchema = z.object({
+  prompt: z.string().trim().min(1).max(SECURITY_LIMITS.maxPromptChars),
+  explicitImageMode: z.boolean().optional().default(false),
+  recentMessages: z
+    .array(
+      z.object({
+        role: z.enum(["user", "assistant", "system"]),
+        content: z.string().max(SECURITY_LIMITS.maxPromptChars),
+      })
+    )
+    .max(8)
+    .optional(),
 });
 
 export interface RateLimitResult {

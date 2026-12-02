@@ -7,9 +7,8 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
-  Download,
   Gauge,
-  Maximize2,
+  Image as ImageIcon,
   Pencil,
   RefreshCw,
   RotateCcw,
@@ -17,10 +16,15 @@ import {
   X,
 } from "lucide-react";
 import { AistaLogo } from "@/components/brand/aista-logo";
-import { ImageLightbox } from "@/components/chat/image-lightbox";
+import { GeneratedImageMessage } from "@/components/chat/generated-image-message";
 import { MarkdownRenderer } from "@/components/chat/markdown-renderer";
 import { extractMessagePlainText } from "@/lib/persistence/thread-helpers";
-import type { ImagePart, UnifiedMessage, UsageMetadata } from "@/types/ai";
+import type {
+  ClarificationPart,
+  ImagePart,
+  UnifiedMessage,
+  UsageMetadata,
+} from "@/types/ai";
 
 interface MessageItemProps {
   message: UnifiedMessage;
@@ -30,110 +34,82 @@ interface MessageItemProps {
   onRegenerate?: () => void;
   onRetry?: () => void;
   onStop?: () => void;
+  onRegenerateImage?: (part: ImagePart) => void;
+  onRetryImage?: (part: ImagePart) => void;
+  onResolveClarification?: (options: {
+    messageId: string;
+    clarificationId: string;
+    choice: "chat" | "image";
+    originalPrompt: string;
+    suggestedImagePrompt?: string;
+  }) => void;
 }
 
-function ImageAttachmentCard({
+function ClarificationCard({
   part,
-  onRegenerate,
+  messageId,
+  onResolve,
 }: {
-  part: ImagePart;
-  onRegenerate?: () => void;
+  part: ClarificationPart;
+  messageId: string;
+  onResolve?: MessageItemProps["onResolveClarification"];
 }) {
-  const [lightboxOpen, setLightboxOpen] = React.useState(false);
-
-  if (part.status === "pending") {
-    return (
-      <div className="my-3 max-w-md rounded-xl border border-border bg-surface-elevated p-4">
-        <div className="flex aspect-video w-full animate-pulse items-center justify-center rounded-lg bg-surface-main text-xs text-muted-foreground">
-          Generating image...
-        </div>
-        <p className="mt-2 truncate text-xs text-muted-foreground">
-          {part.prompt}
-        </p>
-      </div>
-    );
-  }
-
-  if (part.status === "error") {
-    return (
-      <div className="my-3 flex max-w-md items-start gap-2.5 rounded-xl border border-destructive/40 bg-destructive/10 p-3.5 text-xs text-foreground">
-        <AlertCircle
-          className="mt-0.5 size-4 shrink-0 text-destructive"
-          aria-hidden="true"
-        />
-        <div>
-          <p className="font-medium">Image generation failed</p>
-          <p className="mt-0.5 text-muted-foreground">
-            {part.errorMessage ?? "Unable to complete image generation."}
-          </p>
-        </div>
-      </div>
-    );
-  }
-
-  if (!part.url) {
-    return null;
-  }
-
   return (
-    <>
-      <div className="my-3 max-w-lg overflow-hidden rounded-xl border border-border bg-surface-elevated">
-        <div className="relative bg-surface-main">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={part.url}
-            alt={part.prompt}
-            className="h-auto w-full object-cover"
-          />
-        </div>
-        <div className="flex items-center justify-between gap-2 border-t border-border/70 px-3 py-2 text-xs">
-          <p className="min-w-0 truncate text-muted-foreground">{part.prompt}</p>
-          <div className="flex shrink-0 items-center gap-1">
-            <button
-              type="button"
-              onClick={() => setLightboxOpen(true)}
-              aria-label="Preview image"
-              title="Full-screen preview"
-              className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-            >
-              <Maximize2 className="size-3.5" aria-hidden="true" />
-            </button>
-            <a
-              href={part.url}
-              download="aista-image.png"
-              aria-label="Download image"
-              title="Download"
-              className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-            >
-              <Download className="size-3.5" aria-hidden="true" />
-            </a>
-            <button
-              type="button"
-              onClick={onRegenerate}
-              disabled={!onRegenerate}
-              aria-label="Regenerate image"
-              title={
-                onRegenerate
-                  ? "Regenerate image"
-                  : "Image regeneration activates in Milestone D"
-              }
-              className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-ring"
-            >
-              <RefreshCw className="size-3.5" aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-      </div>
+    <div
+      data-testid="clarification-card"
+      className="mt-2.5 flex flex-wrap items-center gap-2"
+    >
+      <button
+        type="button"
+        disabled={Boolean(part.resolvedChoice)}
+        onClick={() =>
+          onResolve?.({
+            messageId,
+            clarificationId: part.clarificationId,
+            choice: "image",
+            originalPrompt: part.originalPrompt,
+            suggestedImagePrompt: part.suggestedImagePrompt,
+          })
+        }
+        className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors ${
+          part.resolvedChoice === "image"
+            ? "border-brand-accent bg-brand-accent/15 text-foreground"
+            : "border-border bg-surface-elevated text-foreground hover:bg-accent"
+        } disabled:cursor-default disabled:opacity-75 focus-visible:outline-2 focus-visible:outline-ring`}
+      >
+        <ImageIcon className="size-3.5" aria-hidden="true" />
+        <span>
+          {part.resolvedChoice === "image"
+            ? "Selected: Generate image"
+            : "Generate image"}
+        </span>
+      </button>
 
-      <ImageLightbox
-        open={lightboxOpen}
-        onClose={() => setLightboxOpen(false)}
-        src={part.url}
-        prompt={part.prompt}
-        modelLabel={part.modelId}
-        aspectRatio={part.aspectRatio}
-      />
-    </>
+      <button
+        type="button"
+        disabled={Boolean(part.resolvedChoice)}
+        onClick={() =>
+          onResolve?.({
+            messageId,
+            clarificationId: part.clarificationId,
+            choice: "chat",
+            originalPrompt: part.originalPrompt,
+            suggestedImagePrompt: part.suggestedImagePrompt,
+          })
+        }
+        className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors ${
+          part.resolvedChoice === "chat"
+            ? "border-brand-accent bg-brand-accent/15 text-foreground"
+            : "border-border bg-surface-main text-muted-foreground hover:bg-accent hover:text-foreground"
+        } disabled:cursor-default disabled:opacity-75 focus-visible:outline-2 focus-visible:outline-ring`}
+      >
+        <span>
+          {part.resolvedChoice === "chat"
+            ? "Selected: Answer in text"
+            : "Answer in text"}
+        </span>
+      </button>
+    </div>
   );
 }
 
@@ -264,6 +240,22 @@ function MetricsPopover({ usage }: { usage: UsageMetadata }) {
                 </dd>
               </div>
             ) : null}
+            {typeof usage.routingDurationMs === "number" ? (
+              <div className="flex justify-between gap-2">
+                <dt>Intent routing</dt>
+                <dd className="font-mono text-foreground">
+                  {usage.routingDurationMs} ms
+                </dd>
+              </div>
+            ) : null}
+            {typeof usage.estimatedNeurons === "number" ? (
+              <div className="flex justify-between gap-2">
+                <dt>Est. compute</dt>
+                <dd className="font-mono text-foreground">
+                  ~{usage.estimatedNeurons} Neurons
+                </dd>
+              </div>
+            ) : null}
             {usage.finishReason || usage.cancelled ? (
               <div className="flex justify-between gap-2">
                 <dt>Outcome</dt>
@@ -287,6 +279,9 @@ export function MessageItem({
   onRegenerate,
   onRetry,
   onStop,
+  onRegenerateImage,
+  onRetryImage,
+  onResolveClarification,
 }: MessageItemProps) {
   const [copied, setCopied] = React.useState(false);
   const [editing, setEditing] = React.useState(false);
@@ -391,6 +386,18 @@ export function MessageItem({
   const hasTextOrImage = message.parts.some(
     (p) => (p.kind === "text" && p.text.trim().length > 0) || p.kind === "image"
   );
+  const hasCopyableText = message.parts.some(
+    (p) =>
+      (p.kind === "text" && p.text.trim().length > 0) ||
+      p.kind === "code" ||
+      p.kind === "math"
+  );
+  const imageParts = message.parts.filter(
+    (p): p is ImagePart => p.kind === "image"
+  );
+  const hasPendingImage = imageParts.some((p) => p.status === "pending");
+  const isPureImageMessage =
+    imageParts.length > 0 && message.parts.every((p) => p.kind === "image");
 
   return (
     <article aria-label="Assistant message" className="group flex gap-3.5">
@@ -428,23 +435,37 @@ export function MessageItem({
           }
           if (part.kind === "image") {
             return (
-              <ImageAttachmentCard
+              <GeneratedImageMessage
                 key={part.imageId}
                 part={part}
-                onRegenerate={onRegenerate}
+                onCancel={part.status === "pending" ? onStop : undefined}
+                onRegenerate={
+                  onRegenerateImage ? (p) => onRegenerateImage(p) : undefined
+                }
+                onRetry={onRetryImage ? (p) => onRetryImage(p) : undefined}
+              />
+            );
+          }
+          if (part.kind === "clarification") {
+            return (
+              <ClarificationCard
+                key={part.clarificationId}
+                part={part}
+                messageId={message.id}
+                onResolve={onResolveClarification}
               />
             );
           }
           return null;
         })}
 
-        {message.status === "aborted" ? (
+        {message.status === "aborted" && !isPureImageMessage ? (
           <div className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-border bg-surface-elevated px-2 py-0.5 text-[11px] text-muted-foreground">
             <span>Generation stopped · partial response preserved</span>
           </div>
         ) : null}
 
-        {message.status === "error" && message.error ? (
+        {message.status === "error" && message.error && !isPureImageMessage ? (
           <div className="mt-2.5 flex items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-xs text-foreground">
             <span className="inline-flex items-center gap-2">
               <AlertCircle
@@ -467,9 +488,11 @@ export function MessageItem({
         ) : null}
 
         {/* Assistant Action Bar */}
-        {!isStreaming || message.status === "streaming" ? (
+        {(!isStreaming || message.status === "streaming") &&
+        !isPureImageMessage &&
+        !hasPendingImage ? (
           <div className="mt-2 flex flex-wrap items-center gap-1 text-[11px] text-muted-foreground">
-            {hasTextOrImage ? (
+            {hasCopyableText ? (
               <button
                 type="button"
                 onClick={() => void handleCopy()}

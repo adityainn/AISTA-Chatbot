@@ -16,6 +16,17 @@ export type GenerationStatus =
 
 export type ImageAspectRatio = "1:1" | "16:9" | "9:16" | "4:3" | "3:4";
 
+export type ImageStylePreset =
+  | "None"
+  | "Photorealistic"
+  | "Cinematic"
+  | "Digital art"
+  | "Anime"
+  | "Illustration"
+  | "Architectural"
+  | "Minimalist"
+  | "3D render";
+
 export interface TextPart {
   kind: "text";
   text: string;
@@ -41,15 +52,25 @@ export interface MathPart {
 export interface ImagePart {
   kind: "image";
   imageId: string;
+  creationId?: string;
   prompt: string;
-  status: "pending" | "ready" | "error";
+  effectivePrompt?: string;
+  style?: ImageStylePreset;
+  status: "pending" | "ready" | "error" | "aborted";
+  statusMessage?: string;
   url?: string;
   mimeType?: "image/png" | "image/jpeg" | "image/webp";
   width?: number;
   height?: number;
   aspectRatio?: ImageAspectRatio;
-  modelId?: string;
+  steps?: number;
   seed?: number;
+  modelId?: string;
+  providerId?: string;
+  durationMs?: number;
+  estimatedNeurons?: number;
+  savedToCreations?: boolean;
+  createdAt?: string;
   errorMessage?: string;
 }
 
@@ -68,6 +89,15 @@ export interface ToolResultPart {
   outputSummary: string;
 }
 
+export interface ClarificationPart {
+  kind: "clarification";
+  clarificationId: string;
+  originalPrompt: string;
+  question: string;
+  suggestedImagePrompt?: string;
+  resolvedChoice?: "chat" | "image";
+}
+
 export interface AttachmentPart {
   kind: "attachment";
   attachmentId: string;
@@ -83,6 +113,7 @@ export type MessagePart =
   | CodeBlockPart
   | MathPart
   | ImagePart
+  | ClarificationPart
   | ToolInvocationPart
   | ToolResultPart
   | AttachmentPart;
@@ -93,6 +124,7 @@ export type MessagePart =
 export interface UsageMetadata {
   providerId?: string;
   modelId?: string;
+  routingDurationMs?: number;
   clientVisibleTtftMs?: number;
   providerTtftMs?: number;
   ttftMs?: number;
@@ -102,6 +134,7 @@ export interface UsageMetadata {
   completionTokens?: number;
   inputTokens?: number;
   outputTokens?: number;
+  estimatedNeurons?: number;
   finishReason?: string;
   cancelled?: boolean;
   measured: boolean;
@@ -133,17 +166,46 @@ export interface ConversationThread {
   preferredChatModelId?: string;
 }
 
+export interface ImageModelHealthSummary {
+  id: string;
+  providerName: string;
+  displayName: string;
+  description: string;
+  license: string;
+  zeroDataRetention: boolean;
+  supportsCustomDimensions: boolean;
+  supportedAspectRatios: ImageAspectRatio[];
+  supportsSteps: boolean;
+  minSteps: number;
+  maxSteps: number;
+  defaultSteps: number;
+  isHighNeuronCost: boolean;
+  freeTierNotes: string;
+}
+
+export interface DailyImageLocalUsage {
+  utcDate: string;
+  localCountToday: number;
+  configuredLocalCap: number;
+}
+
 export interface ImageCreationRecord {
   id: string;
   threadId?: string;
   prompt: string;
-  style?: string;
+  effectivePrompt?: string;
+  style?: ImageStylePreset;
   aspectRatio: ImageAspectRatio;
   width: number;
   height: number;
+  steps?: number;
+  seed?: number;
   modelId: string;
   providerId: string;
   mimeType: "image/png" | "image/jpeg" | "image/webp";
+  durationMs?: number;
+  estimatedNeurons?: number;
+  /** Ephemeral Object URL for rendering (revoked on cleanup; binary stored as Blob in IndexedDB). */
   dataUrl: string;
   createdAt: string;
 }
@@ -155,7 +217,7 @@ export type StreamEvent =
   | {
       type: "image_status";
       imageId: string;
-      status: "pending" | "ready" | "error";
+      status: "pending" | "ready" | "error" | "aborted";
       message?: string;
     }
   | { type: "image_result"; image: ImagePart }

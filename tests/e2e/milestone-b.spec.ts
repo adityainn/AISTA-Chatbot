@@ -19,7 +19,21 @@ test.describe("AISTA Milestone B — Conversational Interface & Visual Audit", (
       pageErrors.push(err.message);
     });
 
-    // Isolate Milestone B layout/persistence regression from live /api/chat key checks.
+    // Isolate Milestone B layout/persistence regression from live /api/intent & /api/chat key checks.
+    await page.route("**/api/intent", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          route: "chat",
+          confidence: "high",
+          rationale: "Mocked Milestone B layout test route.",
+          classifierUsed: "fast_path",
+          routingDurationMs: 1,
+        }),
+      });
+    });
+
     await page.route("**/api/chat", async (route) => {
       const sse = [
         'data: {"type":"start","messageId":"mock_b_msg_1"}',
@@ -225,13 +239,13 @@ test.describe("AISTA Milestone B — Conversational Interface & Visual Audit", (
     await expect(
       page.getByRole("heading", { level: 1, name: "Create with AISTA" })
     ).toBeVisible();
-    await expect(page.getByText("No creations saved yet")).toBeVisible();
+    await expect(
+      page.getByText(/No images generated in local IndexedDB storage yet/i)
+    ).toBeVisible();
 
-    // Preview clearly labeled sample gallery layout + test model aspect ratio lock
+    // Test model selection & aspect ratio gating
     await page.locator("#aista-image-model").selectOption("@cf/leonardo/lucid-origin");
     await expect(page.getByRole("button", { name: "16:9" })).toBeEnabled();
-    await page.getByRole("button", { name: "Preview sample gallery layout" }).click();
-    await expect(page.getByText("Monolith Study I")).toBeVisible();
     await page.screenshot({
       path: `${SCREENSHOT_DIR}/06-ai-images-1440.png`,
     });

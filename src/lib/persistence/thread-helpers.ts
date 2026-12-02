@@ -97,12 +97,20 @@ export function extractMessagePlainText(message: UnifiedMessage): string {
       switch (part.kind) {
         case "text":
           return part.text;
+        case "reasoning":
+          return part.text;
         case "code":
           return `\`\`\`${part.language}\n${part.code}\n\`\`\``;
         case "math":
           return part.expression;
         case "image":
-          return `[Image prompt: ${part.prompt}]`;
+          return `[Image prompt: ${part.effectivePrompt ?? part.prompt}]`;
+        case "clarification":
+          return part.question;
+        case "tool_invocation":
+          return `[Tool: ${part.toolName}]`;
+        case "tool_result":
+          return part.outputSummary;
         case "attachment":
           return `[Attachment: ${part.fileName}]`;
       }

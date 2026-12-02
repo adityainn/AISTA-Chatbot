@@ -30,6 +30,9 @@ export function WorkspaceShell({ readiness, children }: WorkspaceShellProps) {
 
   const hydrate = useWorkspaceStore((s) => s.hydrate);
   const setReadiness = useWorkspaceStore((s) => s.setReadiness);
+  const setImageHealthMetadata = useWorkspaceStore(
+    (s) => s.setImageHealthMetadata
+  );
   const threads = useWorkspaceStore((s) => s.threads);
   const activeThreadId = useWorkspaceStore((s) => s.activeThreadId);
   const viewingFixture = useWorkspaceStore((s) => s.viewingFixture);
@@ -62,6 +65,17 @@ export function WorkspaceShell({ readiness, children }: WorkspaceShellProps) {
             typeof data.defaultChatModelId === "string"
               ? data.defaultChatModelId
               : readiness.configuredChatModel,
+          configuredImageModel:
+            typeof data.defaultImageModelId === "string"
+              ? data.defaultImageModelId
+              : readiness.configuredImageModel,
+        });
+        setImageHealthMetadata({
+          imageModels: Array.isArray(data.imageModels)
+            ? data.imageModels
+            : undefined,
+          dailyImageLocalUsage:
+            data.limitsPolicy?.dailyImageLocalUsage ?? null,
         });
       })
       .catch(() => {
@@ -71,7 +85,7 @@ export function WorkspaceShell({ readiness, children }: WorkspaceShellProps) {
     return () => {
       cancelled = true;
     };
-  }, [readiness, setReadiness, hydrate]);
+  }, [readiness, setReadiness, setImageHealthMetadata, hydrate]);
 
   React.useEffect(() => {
     const handleShortcuts = (event: KeyboardEvent) => {

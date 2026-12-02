@@ -10,19 +10,24 @@
 ## 2. Endpoint Authorization & Validation
 
 - **`assertAiEndpointAuthorized(req)` (`src/lib/security/guards.ts`):**
-  - Verifies same-origin (`Origin` vs `Host`) on browser fetches.
+  - Verifies same-origin (`Origin` vs `Host`) on browser fetches across `/api/chat`, `/api/intent`, and `/api/images`.
   - Fails closed in `production` unless `AISTA_ENABLE_PUBLIC_AI=true` is explicitly configured alongside future auth/quotas.
   - Enforces explicit `AISTA_DEV_ALLOW_LOCAL_AI=true` check in development rather than relying solely on `NODE_ENV`.
 - **Payload & Model Validation:**
-  - `POST /api/chat` enforces a `128 KB` max body size, Zod schema validation (`uiChatRequestSchema`), and server-side model allowlisting (`resolveAllowlistedChatModel`).
-  - Explicit image mode requests are blocked cleanly (`501`) before reaching Groq.
+  - `128 KB` max JSON body limit across `/api/chat`, `/api/intent`, and `/api/images`.
+  - Zod schema validation (`uiChatRequestSchema`, `intentRequestSchema`, `imageRequestSchema`) and strict server-side allowlisting (`resolveAllowlistedChatModel`, `resolveAllowlistedImageModel`).
+- **Image Content Safety & Binary Verification:**
+  - `assertSafeImagePrompt()` (`src/lib/security/image-safety.ts`) blocks obvious severe prompt abuse before upstream calls, while upstream Cloudflare safety filters provide secondary moderation.
+  - `image-validator.ts` verifies decoded bytes against actual PNG (`89 50 4E 47`), JPEG (`FF D8 FF`), and WebP (`RIFF....WEBP`) magic bytes, validates non-zero dimensions, and rejects empty or `>15 MB` payloads.
 
-## 3. Rate Limiting & Concurrency Guard
+## 3. Rate Limiting & Quota Protections
 
-- `SlidingWindowRateLimiter` (`src/lib/security/rate-limiter.ts`) enforces per-client RPM limits (`AISTA_RATE_LIMIT_RPM`, default `20`) and a cap of `3` concurrent active streams per client with guaranteed idempotent slot cleanup.
-- **Important Deployment Note:** The current in-memory limiter is **for local development and single-instance processes only**. Before public multi-instance deployment, it must be replaced with a distributed rate-limit store (such as Redis/Upstash) and user authentication.
+- Chat endpoints enforce per-client RPM limits (`AISTA_RATE_LIMIT_RPM`, default `20`) and `3` concurrent streams (`SlidingWindowRateLimiter`).
+- `POST /api/images` enforces `CLOUDFLARE_MAX_IMAGE_RPM` (default `10/min`), `2` concurrent image generations per client, and `LocalDailyImageQuotaTracker` (`CLOUDFLARE_DAILY_IMAGE_CAP`, default `25/day` per local process UTC day).
+- **Important Deployment Limitation:** Both `SlidingWindowRateLimiter` and `LocalDailyImageQuotaTracker` are **in-memory single-process guards for local development only** (counters reset on restart and are not shared across serverless instances or Cloudflare Workers AI's remote dashboard). Distributed rate limiting/quotas and user authentication are required before enabling `AISTA_ENABLE_PUBLIC_AI=true`.
 
 ## 4. Untrusted Content Rendering
 
 - `MarkdownRenderer` leaves raw HTML disabled and permits only `https:`, `http:`, `mailto:`, `#`, and `/` links.
 - `CodeBlock` renders Shiki tokens into React `<span>` elements without `dangerouslySetInnerHTML`.
+- Sanitized downloads generate clean `[a-z0-9-]` filenames derived from the prompt and validated image MIME type.

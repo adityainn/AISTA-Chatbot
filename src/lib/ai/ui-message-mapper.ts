@@ -20,13 +20,27 @@ export function toAiSdkUiMessages(messages: readonly UnifiedMessage[]): UIMessag
           type: "text",
           text: `\`\`\`${part.language}\n${part.code}\n\`\`\``,
         });
+      } else if (part.kind === "image" && part.status === "ready") {
+        const promptSummary = part.effectivePrompt ?? part.prompt;
+        parts.push({
+          type: "text",
+          text: `[AISTA Image Context] Generated image (${
+            part.style ?? "Default"
+          }, ${part.aspectRatio ?? "1:1"}): ${promptSummary}`,
+        });
       }
     }
 
     if (parts.length === 0) {
       const fallback = extractMessagePlainText(msg);
       if (fallback) {
-        parts.push({ type: "text", text: fallback });
+        parts.push({
+          type: "text",
+          text:
+            msg.parts.some((p) => p.kind === "image")
+              ? `[AISTA Image Context] ${fallback}`
+              : fallback,
+        });
       }
     }
 
@@ -77,6 +91,9 @@ export function fromAiSdkUiMessages(options: {
       if (part.type === "reasoning" && typeof part.text === "string") {
         reasoningBuffer += part.text;
       } else if (part.type === "text" && typeof part.text === "string") {
+        if (part.text.startsWith("[AISTA Image Context]")) {
+          continue;
+        }
         textBuffer += part.text;
       }
     }
@@ -88,10 +105,13 @@ export function fromAiSdkUiMessages(options: {
       parts.push({ kind: "text", text: textBuffer });
     }
 
-    // Preserve any existing image parts if present on persisted messages.
+    // Preserve any existing image or clarification parts if present on persisted messages.
     if (existing) {
       for (const existingPart of existing.parts) {
-        if (existingPart.kind === "image") {
+        if (
+          existingPart.kind === "image" ||
+          existingPart.kind === "clarification"
+        ) {
           parts.push(existingPart);
         }
       }
@@ -122,7 +142,11 @@ export function fromAiSdkUiMessages(options: {
         options.activeStatus === "submitted" ? "routing" : "streaming";
     } else if (wasStopped) {
       status = "aborted";
-    } else if (existing?.status === "error" || existing?.status === "aborted") {
+    } else if (
+      existing?.status === "error" ||
+      existing?.status === "aborted" ||
+      existing?.status === "generating_image"
+    ) {
       status = existing.status;
     }
 
@@ -135,6 +159,7 @@ export function fromAiSdkUiMessages(options: {
       createdAt: existing?.createdAt ?? new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       usage: mergedUsage,
+      ...(existing?.error ? { error: existing.error } : {}),
     };
   });
 }

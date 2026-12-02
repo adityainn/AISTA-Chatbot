@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { ModelSelector } from "@/components/chat/model-selector";
+import { IMAGE_MODEL_CATALOG } from "@/lib/ai/registry/models";
 import { cn } from "@/lib/utils";
 import { useWorkspaceStore } from "@/stores/workspace-store";
 
@@ -46,6 +47,14 @@ export function PromptComposer({
   const imageMode = useWorkspaceStore((s) => s.imageMode);
   const setImageMode = useWorkspaceStore((s) => s.setImageMode);
   const toggleImageMode = useWorkspaceStore((s) => s.toggleImageMode);
+  const selectedImageModelId = useWorkspaceStore((s) => s.selectedImageModelId);
+  const imageStyle = useWorkspaceStore((s) => s.imageStyle);
+  const imageAspectRatio = useWorkspaceStore((s) => s.imageAspectRatio);
+  const openRightPanel = useWorkspaceStore((s) => s.openRightPanel);
+
+  const activeImageModelLabel =
+    IMAGE_MODEL_CATALOG.find((m) => m.id === selectedImageModelId)?.displayName ??
+    "FLUX.1 [schnell]";
 
   // Auto-expand textarea cleanly up to 200px height.
   React.useLayoutEffect(() => {
@@ -100,20 +109,33 @@ export function PromptComposer({
       )}
     >
       {imageMode ? (
-        <div className="flex items-center justify-between border-b border-border/70 px-3.5 py-2 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 px-3.5 py-2 text-xs">
           <span className="inline-flex items-center gap-1.5 font-medium text-brand-accent">
             <ImageIcon className="size-3.5" aria-hidden="true" />
-            <span>Image generation mode selected (backend activates in Milestone D)</span>
+            <span>
+              Image mode · {activeImageModelLabel}
+              {imageStyle !== "None" ? ` · ${imageStyle}` : ""} ·{" "}
+              {imageAspectRatio}
+            </span>
           </span>
-          <button
-            type="button"
-            onClick={() => setImageMode(false)}
-            aria-label="Disable image generation mode"
-            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
-          >
-            <X className="size-3" aria-hidden="true" />
-            <span>Clear</span>
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => openRightPanel("image-settings")}
+              className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              Options
+            </button>
+            <button
+              type="button"
+              onClick={() => setImageMode(false)}
+              aria-label="Disable image generation mode"
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              <X className="size-3" aria-hidden="true" />
+              <span>Clear</span>
+            </button>
+          </div>
         </div>
       ) : null}
 

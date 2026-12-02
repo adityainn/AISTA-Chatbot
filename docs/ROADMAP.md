@@ -8,9 +8,9 @@
 - **Milestone C — Real AI Chat Engine (`Done — Awaiting .env.local Key Verification`)**
   - Vercel AI SDK (`ai`, `@ai-sdk/react`, `@ai-sdk/groq`), `GroqChatAdapter`, `POST /api/chat`, `GET /api/health/models`
   - Centralized system prompt, context budgeting, Stop/Regenerate/Retry/Edit & Resubmit, real telemetry, rate/origin/auth guards
-- **Milestone D — Real Image Generation & Intent Router (`Next`)**
-  - Structured multimodal intent router (`chat` vs. `image_generation` vs. `clarify`)
-  - Cloudflare Workers AI REST adapter (`flux-1-schnell` + `lucid-origin` option)
-  - Inline chat image generation cards + live `/images` (*Create with AISTA*) + IndexedDB *My Creations* gallery
-- **Milestone E — Engineering Validation**
-  - Live Acceptance Tests 1–12 + full cross-engine verification, security audit, and final production sign-off
+- **Milestone D — Real Image Generation & Intent Router (`Done — Awaiting .env.local Key Verification`)**
+  - Multimodal intent router (`POST /api/intent`: `chat | image_generation | clarify`)
+  - Cloudflare Workers AI REST adapter (`@cf/black-forest-labs/flux-1-schnell` + `@cf/leonardo/lucid-origin` guarded option) + magic-byte validation
+  - Inline chat image generation cards, Blob-backed IndexedDB v2 storage (`thread_images` + `creations`), live `/images` studio, and `/creations` masonry gallery
+- **Milestone E — Engineering Validation (`Next`)**
+  - Live Groq + Cloudflare Acceptance Suite, full cross-engine security audit, and final production sign-off

@@ -4,10 +4,16 @@ import * as React from "react";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, type UIMessage } from "ai";
 import { useRouter, useSearchParams } from "next/navigation";
-import { AlertCircle, Info, RotateCcw, Sparkles } from "lucide-react";
+import { AlertCircle, RotateCcw, Sparkles } from "lucide-react";
 import { MessageItem } from "@/components/chat/message-item";
 import { PromptComposer } from "@/components/chat/prompt-composer";
 import { WelcomeScreen } from "@/components/chat/welcome-screen";
+import {
+  buildCompactRecentMessages,
+  classifyIntentRequest,
+  generateImageRequest,
+} from "@/lib/ai/multimodal-client";
+import { applyImageStylePreset } from "@/lib/ai/registry/models";
 import {
   fromAiSdkUiMessages,
   parseSanitizedStreamError,
@@ -19,7 +25,14 @@ import {
   registerActiveStreamStopper,
   useWorkspaceStore,
 } from "@/stores/workspace-store";
-import type { ConversationThread, UnifiedMessage, UsageMetadata } from "@/types/ai";
+import type {
+  ConversationThread,
+  ImageAspectRatio,
+  ImagePart,
+  ImageStylePreset,
+  UnifiedMessage,
+  UsageMetadata,
+} from "@/types/ai";
 
 function hasAssistantVisibleContent(message: UIMessage): boolean {
   return message.parts.some(
@@ -34,20 +47,23 @@ function ActiveChatSession({ thread }: { thread: ConversationThread }) {
   const scrollEndRef = React.useRef<HTMLDivElement>(null);
 
   const selectedModelId = useWorkspaceStore((s) => s.selectedModelId);
+  const selectedImageModelId = useWorkspaceStore((s) => s.selectedImageModelId);
+  const imageStyle = useWorkspaceStore((s) => s.imageStyle);
+  const imageAspectRatio = useWorkspaceStore((s) => s.imageAspectRatio);
   const imageMode = useWorkspaceStore((s) => s.imageMode);
   const setDraft = useWorkspaceStore((s) => s.setDraft);
   const consumePendingSubmission = useWorkspaceStore(
     (s) => s.consumePendingSubmission
   );
   const syncThreadMessages = useWorkspaceStore((s) => s.syncThreadMessages);
-
-  const [imageModeNotice, setImageModeNotice] = React.useState<string | null>(
-    thread.messages.length === 1 &&
-      thread.messages[0]?.role === "user" &&
-      imageMode
-      ? "Image generation mode is selected, but Cloudflare Workers AI image generation activates in Milestone D. Turn off Image mode to send conversational chat."
-      : null
+  const saveInlineThreadImage = useWorkspaceStore(
+    (s) => s.saveInlineThreadImage
   );
+
+  const [isRoutingIntent, setIsRoutingIntent] = React.useState(false);
+  const [activeImageMessageId, setActiveImageMessageId] = React.useState<
+    string | null
+  >(null);
 
   const [stoppedIds, setStoppedIds] = React.useState<string[]>([]);
   const [clientTelemetryById, setClientTelemetryById] = React.useState<
@@ -58,6 +74,8 @@ function ActiveChatSession({ thread }: { thread: ConversationThread }) {
   const firstTokenCapturedForMsgRef = React.useRef<Set<string>>(new Set());
   const latestUnifiedRef = React.useRef<UnifiedMessage[]>(thread.messages);
   const latestStatusRef = React.useRef<string>("ready");
+  const intentAbortRef = React.useRef<AbortController | null>(null);
+  const imageAbortRef = React.useRef<AbortController | null>(null);
   const stoppedSet = React.useMemo(() => new Set(stoppedIds), [stoppedIds]);
 
   const initialAiMessages = React.useMemo(
@@ -207,6 +225,437 @@ function ActiveChatSession({ thread }: { thread: ConversationThread }) {
     clientTelemetryById,
   ]);
 
+  const applyThreadSnapshot = React.useCallback(
+    async (nextMessages: UnifiedMessage[], syncAiSdk = true) => {
+      latestUnifiedRef.current = nextMessages;
+      if (syncAiSdk) {
+        setMessages(toAiSdkUiMessages(nextMessages));
+      }
+      await syncThreadMessages(thread.id, nextMessages);
+    },
+    [setMessages, syncThreadMessages, thread.id]
+  );
+
+  const executeInlineImageGeneration = React.useCallback(
+    async (options: {
+      userPromptText: string;
+      effectiveSourcePrompt: string;
+      modelId?: string;
+      style?: ImageStylePreset;
+      aspectRatio?: ImageAspectRatio;
+      routingDurationMs?: number;
+      targetMessageId?: string;
+      skipUserMessage?: boolean;
+    }) => {
+      const resolvedModelId = options.modelId ?? selectedImageModelId;
+      const resolvedStyle = options.style ?? imageStyle;
+      const resolvedAspectRatio = options.aspectRatio ?? imageAspectRatio;
+      const now = new Date().toISOString();
+      const nextImageId = createStableId("img");
+      const assistantMsgId = options.targetMessageId ?? createStableId("msg");
+
+      const currentStoreMessages =
+        useWorkspaceStore
+          .getState()
+          .threads.find((t) => t.id === thread.id)?.messages ??
+        latestUnifiedRef.current;
+
+      const pendingImagePart: ImagePart = {
+        kind: "image",
+        imageId: nextImageId,
+        prompt: options.effectiveSourcePrompt,
+        effectivePrompt: applyImageStylePreset(
+          options.effectiveSourcePrompt,
+          resolvedStyle
+        ),
+        style: resolvedStyle,
+        status: "pending",
+        statusMessage: "Preparing your image...",
+        modelId: resolvedModelId,
+        aspectRatio: resolvedAspectRatio,
+        createdAt: now,
+      };
+
+      let pendingSnapshot: UnifiedMessage[];
+      if (options.targetMessageId) {
+        pendingSnapshot = currentStoreMessages.map((msg) => {
+          if (msg.id !== options.targetMessageId) {
+            return msg;
+          }
+          return {
+            ...msg,
+            status: "generating_image",
+            error: undefined,
+            updatedAt: now,
+            parts: [pendingImagePart],
+          };
+        });
+      } else {
+        const additions: UnifiedMessage[] = [];
+        if (!options.skipUserMessage) {
+          additions.push({
+            id: createStableId("msg"),
+            threadId: thread.id,
+            role: "user",
+            parts: [{ kind: "text", text: options.userPromptText }],
+            status: "completed",
+            createdAt: now,
+          });
+        }
+        additions.push({
+          id: assistantMsgId,
+          threadId: thread.id,
+          role: "assistant",
+          parts: [pendingImagePart],
+          status: "generating_image",
+          createdAt: now,
+        });
+        pendingSnapshot = [...currentStoreMessages, ...additions];
+      }
+
+      const abortController = new AbortController();
+      imageAbortRef.current = abortController;
+      setActiveImageMessageId(assistantMsgId);
+      await applyThreadSnapshot(pendingSnapshot);
+
+      let settled = false;
+      const stageTimer = window.setTimeout(() => {
+        if (settled || abortController.signal.aborted) {
+          return;
+        }
+        const latestMsgs =
+          useWorkspaceStore
+            .getState()
+            .threads.find((t) => t.id === thread.id)?.messages ??
+          latestUnifiedRef.current;
+
+        const updatedProgress = latestMsgs.map((msg) => {
+          if (msg.id !== assistantMsgId) {
+            return msg;
+          }
+          return {
+            ...msg,
+            parts: msg.parts.map((part) =>
+              part.kind === "image" &&
+              part.imageId === nextImageId &&
+              part.status === "pending"
+                ? { ...part, statusMessage: "Generating your image..." }
+                : part
+            ),
+          };
+        });
+        void applyThreadSnapshot(updatedProgress, false);
+      }, 320);
+
+      try {
+        const result = await generateImageRequest({
+          prompt: options.effectiveSourcePrompt,
+          modelId: resolvedModelId,
+          style: resolvedStyle,
+          aspectRatio: resolvedAspectRatio,
+          signal: abortController.signal,
+        });
+
+        settled = true;
+        window.clearTimeout(stageTimer);
+
+        const creationId = createStableId("cre");
+        const saved = await saveInlineThreadImage({
+          threadId: thread.id,
+          imageId: nextImageId,
+          creationMetadata: {
+            id: creationId,
+            threadId: thread.id,
+            prompt: result.originalPrompt,
+            effectivePrompt: result.effectivePrompt,
+            style: result.style,
+            aspectRatio: result.aspectRatio,
+            width: result.width,
+            height: result.height,
+            steps: result.steps,
+            seed: result.seed,
+            modelId: result.modelId,
+            providerId: result.providerId,
+            mimeType: result.mimeType,
+            durationMs: result.durationMs,
+            estimatedNeurons: result.estimatedNeurons,
+            createdAt: result.createdAt,
+          },
+          base64Data: result.base64Data,
+        });
+
+        const latestMsgs =
+          useWorkspaceStore
+            .getState()
+            .threads.find((t) => t.id === thread.id)?.messages ??
+          latestUnifiedRef.current;
+
+        const completedPart: ImagePart = {
+          kind: "image",
+          imageId: nextImageId,
+          creationId: saved ? creationId : undefined,
+          prompt: result.originalPrompt,
+          effectivePrompt: result.effectivePrompt,
+          style: result.style,
+          status: "ready",
+          url: saved?.threadUrl ?? result.dataUrl,
+          mimeType: result.mimeType,
+          width: result.width,
+          height: result.height,
+          aspectRatio: result.aspectRatio,
+          steps: result.steps,
+          seed: result.seed,
+          modelId: result.modelId,
+          providerId: result.providerId,
+          durationMs: result.durationMs,
+          estimatedNeurons: result.estimatedNeurons,
+          savedToCreations: Boolean(saved),
+          createdAt: result.createdAt,
+        };
+
+        const completedSnapshot = latestMsgs.map((msg) =>
+          msg.id === assistantMsgId
+            ? {
+                ...msg,
+                status: "completed" as const,
+                updatedAt: new Date().toISOString(),
+                parts: [completedPart],
+                usage: {
+                  providerId: result.providerId,
+                  modelId: result.modelId,
+                  routingDurationMs: options.routingDurationMs,
+                  totalDurationMs: result.durationMs,
+                  estimatedNeurons: result.estimatedNeurons,
+                  finishReason: "completed",
+                  measured: true,
+                },
+              }
+            : msg
+        );
+
+        await applyThreadSnapshot(completedSnapshot);
+      } catch (err) {
+        settled = true;
+        window.clearTimeout(stageTimer);
+
+        const isAborted =
+          abortController.signal.aborted ||
+          (err instanceof Error && err.name === "AbortError");
+        const errorMessage = isAborted
+          ? "Image generation was cancelled before completion."
+          : err instanceof Error
+            ? err.message
+            : "Image generation failed.";
+        const errorCode =
+          err && typeof err === "object" && "code" in err
+            ? String((err as { code: unknown }).code)
+            : "PROVIDER_UNAVAILABLE";
+        const retryable =
+          err && typeof err === "object" && "retryable" in err
+            ? Boolean((err as { retryable: unknown }).retryable)
+            : true;
+
+        const latestMsgs =
+          useWorkspaceStore
+            .getState()
+            .threads.find((t) => t.id === thread.id)?.messages ??
+          latestUnifiedRef.current;
+
+        const failedSnapshot = latestMsgs.map((msg) =>
+          msg.id === assistantMsgId
+            ? {
+                ...msg,
+                status: isAborted ? ("aborted" as const) : ("error" as const),
+                updatedAt: new Date().toISOString(),
+                parts: [
+                  {
+                    ...pendingImagePart,
+                    status: isAborted
+                      ? ("aborted" as const)
+                      : ("error" as const),
+                    statusMessage: undefined,
+                    errorMessage,
+                  },
+                ],
+                ...(isAborted
+                  ? {}
+                  : {
+                      error: {
+                        code: errorCode,
+                        message: errorMessage,
+                        retryable,
+                      },
+                    }),
+              }
+            : msg
+        );
+
+        await applyThreadSnapshot(failedSnapshot);
+      } finally {
+        window.clearTimeout(stageTimer);
+        if (imageAbortRef.current === abortController) {
+          imageAbortRef.current = null;
+        }
+        setActiveImageMessageId((current) =>
+          current === assistantMsgId ? null : current
+        );
+      }
+    },
+    [
+      applyThreadSnapshot,
+      imageAspectRatio,
+      imageStyle,
+      saveInlineThreadImage,
+      selectedImageModelId,
+      thread.id,
+    ]
+  );
+
+  const dispatchMultimodalPrompt = React.useCallback(
+    async (options: {
+      promptText: string;
+      explicitImageMode: boolean;
+      modelId?: string;
+      imageModelId?: string;
+      imageStyle?: ImageStylePreset;
+      imageAspectRatio?: ImageAspectRatio;
+    }) => {
+      const trimmed = options.promptText.trim();
+      if (!trimmed) {
+        return;
+      }
+
+      clearError();
+
+      if (options.explicitImageMode) {
+        await executeInlineImageGeneration({
+          userPromptText: trimmed,
+          effectiveSourcePrompt: trimmed,
+          modelId: options.imageModelId ?? selectedImageModelId,
+          style: options.imageStyle ?? imageStyle,
+          aspectRatio: options.imageAspectRatio ?? imageAspectRatio,
+        });
+        return;
+      }
+
+      const routerController = new AbortController();
+      intentAbortRef.current = routerController;
+      setIsRoutingIntent(true);
+
+      try {
+        const recentMessages = buildCompactRecentMessages(
+          latestUnifiedRef.current
+        );
+        const decision = await classifyIntentRequest({
+          prompt: trimmed,
+          explicitImageMode: false,
+          recentMessages,
+          signal: routerController.signal,
+        });
+
+        setIsRoutingIntent(false);
+        if (intentAbortRef.current === routerController) {
+          intentAbortRef.current = null;
+        }
+
+        if (decision.route === "image_generation") {
+          await executeInlineImageGeneration({
+            userPromptText: trimmed,
+            effectiveSourcePrompt: decision.refinedImagePrompt ?? trimmed,
+            modelId: options.imageModelId ?? selectedImageModelId,
+            style: options.imageStyle ?? imageStyle,
+            aspectRatio: options.imageAspectRatio ?? imageAspectRatio,
+            routingDurationMs: decision.routingDurationMs,
+          });
+          return;
+        }
+
+        if (decision.route === "clarify") {
+          const now = new Date().toISOString();
+          const currentStoreMessages =
+            useWorkspaceStore
+              .getState()
+              .threads.find((t) => t.id === thread.id)?.messages ??
+            latestUnifiedRef.current;
+
+          const questionText =
+            decision.clarificationQuestion ??
+            "Would you like me to generate an image for that or answer in text?";
+
+          const nextSnapshot: UnifiedMessage[] = [
+            ...currentStoreMessages,
+            {
+              id: createStableId("msg"),
+              threadId: thread.id,
+              role: "user",
+              parts: [{ kind: "text", text: trimmed }],
+              status: "completed",
+              createdAt: now,
+            },
+            {
+              id: createStableId("msg"),
+              threadId: thread.id,
+              role: "assistant",
+              parts: [
+                { kind: "text", text: questionText },
+                {
+                  kind: "clarification",
+                  clarificationId: createStableId("clr"),
+                  originalPrompt: trimmed,
+                  question: questionText,
+                  suggestedImagePrompt: decision.refinedImagePrompt ?? trimmed,
+                },
+              ],
+              status: "completed",
+              createdAt: now,
+              usage: {
+                routingDurationMs: decision.routingDurationMs,
+                measured: true,
+              },
+            },
+          ];
+
+          await applyThreadSnapshot(nextSnapshot);
+          return;
+        }
+      } catch (err) {
+        setIsRoutingIntent(false);
+        if (intentAbortRef.current === routerController) {
+          intentAbortRef.current = null;
+        }
+        if (
+          routerController.signal.aborted ||
+          (err instanceof Error && err.name === "AbortError")
+        ) {
+          return;
+        }
+        // On non-abort intent routing failures, let Groq /api/chat handle authorization/provider errors consistently.
+      }
+
+      requestInitiatedAtRef.current = window.performance.now();
+      await sendMessage(
+        { text: trimmed },
+        {
+          body: {
+            modelId: options.modelId ?? selectedModelId,
+            explicitImageMode: false,
+          },
+        }
+      );
+    },
+    [
+      applyThreadSnapshot,
+      clearError,
+      executeInlineImageGeneration,
+      imageAspectRatio,
+      imageStyle,
+      selectedImageModelId,
+      selectedModelId,
+      sendMessage,
+      thread.id,
+    ]
+  );
+
   // Consume initial pending prompt created from WelcomeScreen exactly once
   // (deferred by a macrotask so React StrictMode double-mounts do not double-send).
   React.useEffect(() => {
@@ -215,26 +664,32 @@ function ActiveChatSession({ thread }: { thread: ConversationThread }) {
       if (!pending) {
         return;
       }
-      requestInitiatedAtRef.current = window.performance.now();
-      void sendMessage(
-        { text: pending.promptText },
-        {
-          body: {
-            modelId: pending.modelId,
-            explicitImageMode: pending.explicitImageMode,
-          },
-        }
-      );
+      void dispatchMultimodalPrompt({
+        promptText: pending.promptText,
+        explicitImageMode: pending.explicitImageMode,
+        modelId: pending.modelId,
+        imageModelId: pending.imageModelId,
+        imageStyle: pending.imageStyle,
+        imageAspectRatio: pending.imageAspectRatio,
+      });
     }, 0);
 
     return () => {
       window.clearTimeout(timer);
     };
-  }, [thread.id, consumePendingSubmission, sendMessage]);
+  }, [thread.id, consumePendingSubmission, dispatchMultimodalPrompt]);
 
   // Register explicit conversation-switch stopper (avoids aborting on StrictMode remount).
   React.useEffect(() => {
     registerActiveStreamStopper(() => {
+      if (intentAbortRef.current) {
+        intentAbortRef.current.abort();
+        intentAbortRef.current = null;
+        setIsRoutingIntent(false);
+      }
+      if (imageAbortRef.current) {
+        imageAbortRef.current.abort();
+      }
       if (
         latestStatusRef.current === "submitted" ||
         latestStatusRef.current === "streaming"
@@ -277,7 +732,11 @@ function ActiveChatSession({ thread }: { thread: ConversationThread }) {
     scrollEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [unifiedMessages.length, status]);
 
-  const isGenerating = status === "submitted" || status === "streaming";
+  const isGenerating =
+    isRoutingIntent ||
+    activeImageMessageId !== null ||
+    status === "submitted" ||
+    status === "streaming";
   const parsedError = parseSanitizedStreamError(error);
 
   const handleSubmitFollowUp = React.useCallback(
@@ -290,62 +749,39 @@ function ActiveChatSession({ thread }: { thread: ConversationThread }) {
         return;
       }
 
-      if (imageMode) {
-        const nextUserMsg: UIMessage = {
-          id: createStableId("msg"),
-          role: "user",
-          parts: [{ type: "text", text: trimmed }],
-        };
-        const updatedAi = [...aiMessages, nextUserMsg];
-        setMessages(updatedAi);
-        setDraft(thread.id, "");
-        setImageModeNotice(
-          "Image generation mode is selected, but Cloudflare Workers AI activates in Milestone D. Turn off Image mode for text chat."
-        );
-        const snapshot = fromAiSdkUiMessages({
-          threadId: thread.id,
-          aiMessages: updatedAi,
-          existingMessages: latestUnifiedRef.current,
-          activeStatus: "ready",
-          stoppedMessageIds: stoppedSet,
-          clientTelemetryByMessageId: clientTelemetryById,
-        });
-        await syncThreadMessages(thread.id, snapshot);
-        return;
-      }
-
-      setImageModeNotice(null);
-      clearError();
       setDraft(thread.id, "");
-      requestInitiatedAtRef.current = window.performance.now();
-
-      await sendMessage(
-        { text: trimmed },
-        {
-          body: {
-            modelId: selectedModelId,
-            explicitImageMode: false,
-          },
-        }
-      );
+      await dispatchMultimodalPrompt({
+        promptText: trimmed,
+        explicitImageMode: imageMode,
+        modelId: selectedModelId,
+        imageModelId: selectedImageModelId,
+        imageStyle,
+        imageAspectRatio,
+      });
     },
     [
       isGenerating,
-      imageMode,
-      aiMessages,
-      setMessages,
       setDraft,
       thread.id,
-      stoppedSet,
-      clientTelemetryById,
-      syncThreadMessages,
-      clearError,
-      sendMessage,
+      dispatchMultimodalPrompt,
+      imageMode,
       selectedModelId,
+      selectedImageModelId,
+      imageStyle,
+      imageAspectRatio,
     ]
   );
 
   const handleStop = React.useCallback(() => {
+    if (intentAbortRef.current) {
+      intentAbortRef.current.abort();
+      intentAbortRef.current = null;
+      setIsRoutingIntent(false);
+    }
+    if (imageAbortRef.current) {
+      imageAbortRef.current.abort();
+      return;
+    }
     const last = aiMessages[aiMessages.length - 1];
     if (last?.role === "assistant") {
       setStoppedIds((prev) =>
@@ -361,7 +797,6 @@ function ActiveChatSession({ thread }: { thread: ConversationThread }) {
         return;
       }
       clearError();
-      setImageModeNotice(null);
       requestInitiatedAtRef.current = window.performance.now();
       await regenerate({
         messageId: assistantMessageId,
@@ -374,33 +809,126 @@ function ActiveChatSession({ thread }: { thread: ConversationThread }) {
     [isGenerating, clearError, regenerate, selectedModelId]
   );
 
+  const handleRegenerateImage = React.useCallback(
+    async (messageId: string, part: ImagePart) => {
+      if (isGenerating) {
+        return;
+      }
+      await executeInlineImageGeneration({
+        userPromptText: part.prompt,
+        effectiveSourcePrompt: part.prompt,
+        modelId: part.modelId ?? selectedImageModelId,
+        style: part.style ?? imageStyle,
+        aspectRatio: part.aspectRatio ?? imageAspectRatio,
+        targetMessageId: messageId,
+      });
+    },
+    [
+      executeInlineImageGeneration,
+      imageAspectRatio,
+      imageStyle,
+      isGenerating,
+      selectedImageModelId,
+    ]
+  );
+
+  const handleResolveClarification = React.useCallback(
+    async (options: {
+      messageId: string;
+      clarificationId: string;
+      choice: "chat" | "image";
+      originalPrompt: string;
+      suggestedImagePrompt?: string;
+    }) => {
+      if (isGenerating) {
+        return;
+      }
+
+      const currentStoreMessages =
+        useWorkspaceStore
+          .getState()
+          .threads.find((t) => t.id === thread.id)?.messages ??
+        latestUnifiedRef.current;
+
+      const updatedSnapshot = currentStoreMessages.map((msg) => {
+        if (msg.id !== options.messageId) {
+          return msg;
+        }
+        return {
+          ...msg,
+          parts: msg.parts.map((part) =>
+            part.kind === "clarification" &&
+            part.clarificationId === options.clarificationId
+              ? { ...part, resolvedChoice: options.choice }
+              : part
+          ),
+        };
+      });
+
+      await applyThreadSnapshot(updatedSnapshot);
+
+      if (options.choice === "image") {
+        await executeInlineImageGeneration({
+          userPromptText: options.originalPrompt,
+          effectiveSourcePrompt:
+            options.suggestedImagePrompt ?? options.originalPrompt,
+          skipUserMessage: true,
+        });
+      } else {
+        requestInitiatedAtRef.current = window.performance.now();
+        await sendMessage(
+          { text: options.originalPrompt },
+          {
+            body: {
+              modelId: selectedModelId,
+              explicitImageMode: false,
+            },
+          }
+        );
+      }
+    },
+    [
+      applyThreadSnapshot,
+      executeInlineImageGeneration,
+      isGenerating,
+      selectedModelId,
+      sendMessage,
+      thread.id,
+    ]
+  );
+
   const handleEditAndResubmit = React.useCallback(
     async (messageId: string, nextText: string) => {
       if (isGenerating || !nextText.trim()) {
         return;
       }
-      const idx = aiMessages.findIndex((m) => m.id === messageId);
+      const idx = unifiedMessages.findIndex((m) => m.id === messageId);
       if (idx < 0) {
         return;
       }
 
-      clearError();
-      setImageModeNotice(null);
-      const preceding = aiMessages.slice(0, idx);
-      setMessages(preceding);
-      requestInitiatedAtRef.current = window.performance.now();
-
-      await sendMessage(
-        { text: nextText.trim() },
-        {
-          body: {
-            modelId: selectedModelId,
-            explicitImageMode: false,
-          },
-        }
-      );
+      const preceding = unifiedMessages.slice(0, idx);
+      await applyThreadSnapshot(preceding);
+      await dispatchMultimodalPrompt({
+        promptText: nextText.trim(),
+        explicitImageMode: imageMode,
+        modelId: selectedModelId,
+        imageModelId: selectedImageModelId,
+        imageStyle,
+        imageAspectRatio,
+      });
     },
-    [isGenerating, aiMessages, clearError, setMessages, sendMessage, selectedModelId]
+    [
+      isGenerating,
+      unifiedMessages,
+      applyThreadSnapshot,
+      dispatchMultimodalPrompt,
+      imageMode,
+      selectedModelId,
+      selectedImageModelId,
+      imageStyle,
+      imageAspectRatio,
+    ]
   );
 
   return (
@@ -411,7 +939,11 @@ function ActiveChatSession({ thread }: { thread: ConversationThread }) {
             const isLastAssistant =
               message.role === "assistant" &&
               index === unifiedMessages.length - 1;
-            const streamingThisMessage = isLastAssistant && isGenerating;
+            const streamingThisMessage =
+              isLastAssistant &&
+              (status === "submitted" ||
+                status === "streaming" ||
+                activeImageMessageId === message.id);
 
             return (
               <MessageItem
@@ -426,29 +958,34 @@ function ActiveChatSession({ thread }: { thread: ConversationThread }) {
                     ? () => void handleRegenerate(message.id)
                     : undefined
                 }
+                onRegenerateImage={
+                  message.role === "assistant" && !isGenerating
+                    ? (part) => void handleRegenerateImage(message.id, part)
+                    : undefined
+                }
+                onRetryImage={
+                  message.role === "assistant" && !isGenerating
+                    ? (part) => void handleRegenerateImage(message.id, part)
+                    : undefined
+                }
+                onResolveClarification={(opts) =>
+                  void handleResolveClarification(opts)
+                }
                 onStop={streamingThisMessage ? handleStop : undefined}
               />
             );
           })}
 
-          {status === "submitted" &&
-          unifiedMessages[unifiedMessages.length - 1]?.role === "user" ? (
+          {isRoutingIntent ? (
+            <div className="flex items-center gap-3 text-xs text-muted-foreground">
+              <span className="size-1.5 animate-pulse rounded-full bg-brand-accent" />
+              <span>Understanding your request...</span>
+            </div>
+          ) : status === "submitted" &&
+            unifiedMessages[unifiedMessages.length - 1]?.role === "user" ? (
             <div className="flex items-center gap-3 text-xs text-muted-foreground">
               <span className="size-1.5 animate-pulse rounded-full bg-brand-accent" />
               <span>Connecting to Groq...</span>
-            </div>
-          ) : null}
-
-          {imageModeNotice ? (
-            <div
-              role="status"
-              className="flex items-start gap-2.5 rounded-xl border border-border bg-surface-sidebar/80 px-4 py-3 text-xs text-muted-foreground"
-            >
-              <Info
-                className="mt-0.5 size-4 shrink-0 text-brand-accent"
-                aria-hidden="true"
-              />
-              <p className="leading-relaxed">{imageModeNotice}</p>
             </div>
           ) : null}
 

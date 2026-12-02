@@ -94,6 +94,33 @@ test.describe("AISTA Milestone C — Streaming Chat, Context, Actions, Errors & 
     }> = [];
     let callCounter = 0;
 
+    await page.route("**/api/intent", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          route: "chat",
+          confidence: "high",
+          rationale: "Mocked chat route for Milestone C streaming suite.",
+          classifierUsed: "fast_path",
+          routingDurationMs: 1,
+        }),
+      });
+    });
+
+    await page.route("**/api/images", async (route) => {
+      await route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        body: JSON.stringify({
+          code: "MISSING_CREDENTIALS",
+          message:
+            "Cloudflare Workers AI credentials are not configured for this chat-only mock.",
+          retryable: false,
+        }),
+      });
+    });
+
     await page.route("**/api/chat", async (route) => {
       callCounter += 1;
       const body = route.request().postDataJSON() as {
@@ -273,15 +300,13 @@ test.describe("AISTA Milestone C — Streaming Chat, Context, Actions, Errors & 
       page.getByText(/Updated response #4 for: Explain merge sort briefly\./)
     ).toBeVisible();
 
-    // 6. Image mode guard during Milestone C (must not send to Groq)
+    // 6. Image mode guard (must route to /api/images and never to Groq /api/chat)
     const beforeImageModeCalls = callCounter;
     await page.getByRole("button", { name: "Image" }).click();
     const activeComposer = page.getByLabel("Message prompt");
     await activeComposer.fill("Astronaut on the moon");
     await activeComposer.press("Enter");
-    await expect(
-      page.getByText(/Cloudflare Workers AI activates in Milestone D/i)
-    ).toBeVisible();
+    await expect(page.getByTestId("inline-image-error")).toBeVisible();
     expect(callCounter).toBe(beforeImageModeCalls);
     await page.getByRole("button", { name: "Disable image generation mode" }).click();
 
@@ -300,7 +325,7 @@ test.describe("AISTA Milestone C — Streaming Chat, Context, Actions, Errors & 
       page.getByRole("alert").getByText(/rate or token limit reached/i)
     ).toBeVisible();
     await expect(
-      page.getByRole("button", { name: "Retry" })
+      page.getByRole("alert").getByRole("button", { name: "Retry", exact: true })
     ).toBeVisible();
 
     await page.screenshot({

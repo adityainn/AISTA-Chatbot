@@ -2,26 +2,28 @@
 
 **Think. Create. Explore.**
 
-AISTA is a minimalist, high-speed multimodal AI platform built with Next.js App Router, TypeScript, Tailwind CSS, `shadcn/ui`, and the Vercel AI SDK, combining real-time streaming Groq conversations with a dedicated AI image studio foundation.
+AISTA is a minimalist, high-speed multimodal AI platform built with Next.js App Router, TypeScript, Tailwind CSS, `shadcn/ui`, and the Vercel AI SDK, uniting real-time streaming Groq conversations with real Cloudflare Workers AI image generation inside the same conversation and in a dedicated studio.
 
-> **Current Status:** **Milestone C — Real AI Chat Integration** implemented and verified with automated unit, integration, and Playwright stream-lifecycle tests. **Live Groq end-to-end execution is awaiting local `.env.local` configuration with your `GROQ_API_KEY`.** Image generation (Cloudflare Workers AI) activates in Milestone D.
+> **Current Status:** **Milestone D — Real AI Image Generation & Multimodal Intelligence** is implemented and verified with automated unit, router, adapter, persistence-migration, route-integration, and Playwright E2E tests. **Live provider execution is awaiting local `.env.local` configuration (`GROQ_API_KEY`, `CLOUDFLARE_ACCOUNT_ID`, and `CLOUDFLARE_API_TOKEN`).**
 
-## Implemented Capabilities (Milestone C)
+## Implemented Capabilities (Milestones A–D)
 
 - **Real-Time Streaming Chat Backend (`/api/chat` & `/api/health/models`):**
   - Powered by Vercel AI SDK (`ai`, `@ai-sdk/react`, `@ai-sdk/groq`) via `GroqChatAdapter` using `streamText` + `toUIMessageStreamResponse()`.
-  - Verified active Groq models configured in `src/lib/ai/registry/models.ts`:
-    - **AISTA Advanced (`openai/gpt-oss-120b`):** Flagship open-weight reasoning, coding, and mathematical analysis (`131,072` context window, `65,536` max completion).
-    - **AISTA Fast (`openai/gpt-oss-20b`):** Ultra-low-latency everyday chat (`131,072` context window, `65,536` max completion; official Groq replacement for deprecated Llama 3.1 8B Instant).
-  - Centralized versioned AISTA system prompt (`src/lib/ai/prompts/system-prompt.ts`) kept separate from user messages.
-  - Chronological multi-turn context trimmer (`src/lib/ai/context/context-manager.ts`) respecting configurable input budgets and reserved output tokens.
-- **Full Streaming Chat Lifecycle:**
-  - Immediate user message display, progressive streaming updates, **Stop** generation (preserving partial responses), **Regenerate**, **Retry**, and **Edit & Resubmit**.
-  - Safe conversation switching mid-stream and automatic IndexedDB persistence.
-  - Unobtrusive **Metrics** popover displaying actual measured client visible TTFT, server provider TTFT, total duration, input/output tokens, and tokens/sec when available.
+  - Active Groq models in `src/lib/ai/registry/models.ts`:
+    - **AISTA Advanced (`openai/gpt-oss-120b`):** Reasoning, coding, and technical analysis (`131,072` context window, `65,536` max completion).
+    - **AISTA Fast (`openai/gpt-oss-20b`):** Low-latency everyday chat (`131,072` context window, `65,536` max completion).
+  - Full streaming lifecycle (Stop, Regenerate, Retry, Edit & Resubmit), chronological context trimming (`src/lib/ai/context/context-manager.ts`), and measured client/provider TTFT, token, and latency telemetry.
+- **Real AI Image Generation & Multimodal Intent Routing (`/api/intent`, `/api/images`, `/images`, `/creations`):**
+  - `MultimodalIntentRouter` (`src/lib/ai/router/intent-router.ts`): explicit mode bypass, `<1ms` fast-path for unambiguous prompts, contextual/ambiguous classification using `openai/gpt-oss-20b` when configured + safe heuristic fallback, and interactive inline clarification (`Generate image` vs. `Answer in text`).
+  - `CloudflareImageAdapter` (`src/lib/ai/providers/image/cloudflare.adapter.ts`) backed by Cloudflare Workers AI REST API:
+    - **`@cf/black-forest-labs/flux-1-schnell`** *(default)*: Apache 2.0, `1024×1024` (`1:1`), `1–8` steps (default `4`), `4.80`/tile + `9.60`/step free-tier Neurons, zero data retention.
+    - **`@cf/leonardo/lucid-origin`**: Custom aspect ratios (`1:1`, `16:9`, `9:16`, `4:3`, `3:4`), `1–40` steps, explicit high-Neuron warning + confirmation guard (~`636`/tile + `12`/step), zero data retention.
+  - Strict image byte/signature verification (`src/lib/ai/providers/image/image-validator.ts`) checking PNG/JPEG/WebP magic bytes, dimensions, and `15 MB` cap.
+  - Blob-backed IndexedDB v2 storage (`aista_workspace` -> `threads`, `drafts`, `thread_images`, `creations`) using ephemeral `URL.createObjectURL` rendering and isolated deletion semantics (deleting from *My Creations* preserves inline chat images; deleting a thread preserves *My Creations*).
+  - Dedicated `/images` (*Create with AISTA*) studio and `/creations` (*My Creations*) searchable masonry gallery with full-screen lightbox, sanitized downloads, and cancellation/retry/regeneration.
 - **Security & Free-Tier Protection:**
-  - Server-only Zod env parsing (`src/lib/ai/config.ts`), server-side model allowlisting, Origin checks, fail-closed production guard (`AISTA_ENABLE_PUBLIC_AI=false`), 128 KB payload limit, sliding-window rate limiter + concurrent stream slots (`src/lib/security/rate-limiter.ts`), and normalized safe errors (`src/lib/ai/errors.ts`).
-  - Image mode selected during Milestone C never routes to Groq and clearly informs the user that Cloudflare Workers AI activates in Milestone D.
+  - Server-only Zod env parsing (`src/lib/ai/config.ts`), model allowlisting, Origin checks, fail-closed production guard (`AISTA_ENABLE_PUBLIC_AI=false`), 128 KB JSON cap, sliding-window + concurrency limiters (`src/lib/security/rate-limiter.ts`), prompt safety checks, and normalized safe error responses (`src/lib/ai/errors.ts`).
 
 ## Quick Start (Local Development)
 
@@ -29,11 +31,11 @@ AISTA is a minimalist, high-speed multimodal AI platform built with Next.js App 
    ```bash
    npm install
    ```
-2. **Configure Groq credentials locally (required for live AI streaming):**
+2. **Configure provider credentials locally in `.env.local`:**
    ```bash
    cp .env.example .env.local
    ```
-   Open `.env.local` and set `GROQ_API_KEY` to your Groq API key (never commit `.env.local`).
+   Set `GROQ_API_KEY`, `CLOUDFLARE_ACCOUNT_ID`, and `CLOUDFLARE_API_TOKEN` in `.env.local` (never commit `.env.local`).
 3. **Run the development server:**
    ```bash
    npm run dev
@@ -54,10 +56,10 @@ npm run test:e2e
 
 - [AGENTS.md](./AGENTS.md) — Permanent engineering directives and security boundaries
 - [docs/PRODUCT_SPEC.md](./docs/PRODUCT_SPEC.md) — Product scope and UX goals
-- [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) — Modular monolith layers and persistence
+- [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) — Modular monolith layers and Blob-backed IndexedDB v2 schema
 - [docs/DESIGN_SYSTEM.md](./docs/DESIGN_SYSTEM.md) — Color tokens, typography, accessibility
-- [docs/PROVIDER_STRATEGY.md](./docs/PROVIDER_STRATEGY.md) — Free-tier verification & limits
-- [docs/SECURITY.md](./docs/SECURITY.md) — Key isolation, input caps, rate limiting, public guard
+- [docs/PROVIDER_STRATEGY.md](./docs/PROVIDER_STRATEGY.md) — Free-tier verification, Neuron pricing & limits
+- [docs/SECURITY.md](./docs/SECURITY.md) — Key isolation, image validation, quota guards, public guard
 - [docs/ROADMAP.md](./docs/ROADMAP.md) — Milestones A–E plan
 - [docs/PROJECT_STATUS.md](./docs/PROJECT_STATUS.md) — Verified milestone progress
 - [CHANGELOG.md](./CHANGELOG.md) — Release and milestone log

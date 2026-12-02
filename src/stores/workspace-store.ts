@@ -2,14 +2,28 @@
 
 import { create } from "zustand";
 import type { ProviderReadiness } from "@/lib/ai/config";
-import { CHAT_MODEL_CATALOG } from "@/lib/ai/registry/models";
+import {
+  CHAT_MODEL_CATALOG,
+  IMAGE_MODEL_CATALOG,
+} from "@/lib/ai/registry/models";
 import { conversationRepository } from "@/lib/persistence/indexeddb-repository";
+import { saveThreadImageFromBase64 } from "@/lib/persistence/thread-images";
 import {
   createStableId,
   deriveThreadTitle,
   updateMessageTextInThread,
 } from "@/lib/persistence/thread-helpers";
-import type { ConversationThread, UnifiedMessage } from "@/types/ai";
+import { creationStorage } from "@/lib/storage/indexeddb-creations";
+import type { CreationMetadataInput } from "@/lib/storage/types";
+import type {
+  ConversationThread,
+  DailyImageLocalUsage,
+  ImageAspectRatio,
+  ImageCreationRecord,
+  ImageModelHealthSummary,
+  ImageStylePreset,
+  UnifiedMessage,
+} from "@/types/ai";
 
 export type RightPanelMode = "details" | "image-settings";
 
@@ -18,6 +32,50 @@ export interface PendingSubmission {
   promptText: string;
   modelId: string;
   explicitImageMode: boolean;
+  imageModelId?: string;
+  imageStyle?: ImageStylePreset;
+  imageAspectRatio?: ImageAspectRatio;
+}
+
+function sanitizeInterruptedThreads(
+  threads: ConversationThread[]
+): ConversationThread[] {
+  return threads.map((thread) => {
+    let changed = false;
+    const nextMessages = thread.messages.map((message) => {
+      const wasInFlight =
+        message.status === "routing" ||
+        message.status === "streaming" ||
+        message.status === "generating_image";
+
+      let partsChanged = false;
+      const nextParts = message.parts.map((part) => {
+        if (part.kind === "image" && part.status === "pending") {
+          partsChanged = true;
+          changed = true;
+          return {
+            ...part,
+            status: "aborted" as const,
+            statusMessage: undefined,
+            errorMessage: "Generation stopped before completion.",
+          };
+        }
+        return part;
+      });
+
+      if (!wasInFlight && !partsChanged) {
+        return message;
+      }
+      changed = true;
+      return {
+        ...message,
+        status: wasInFlight ? ("aborted" as const) : message.status,
+        parts: partsChanged ? nextParts : message.parts,
+      };
+    });
+
+    return changed ? { ...thread, messages: nextMessages } : thread;
+  });
 }
 
 const SIDEBAR_COLLAPSED_STORAGE_KEY = "aista-sidebar-collapsed";
@@ -41,6 +99,12 @@ interface WorkspaceState {
   searchQuery: string;
 
   selectedModelId: string;
+  selectedImageModelId: string;
+  imageStyle: ImageStylePreset;
+  imageAspectRatio: ImageAspectRatio;
+  availableImageModels: ImageModelHealthSummary[];
+  dailyImageLocalUsage: DailyImageLocalUsage | null;
+  creations: ImageCreationRecord[];
   imageMode: boolean;
   drafts: Record<string, string>;
   pendingSubmission: PendingSubmission | null;
@@ -59,6 +123,13 @@ interface WorkspaceState {
   startNewChat: () => void;
   setSearchQuery: (query: string) => void;
   setSelectedModelId: (modelId: string) => void;
+  setSelectedImageModelId: (modelId: string) => void;
+  setImageStyle: (style: ImageStylePreset) => void;
+  setImageAspectRatio: (aspectRatio: ImageAspectRatio) => void;
+  setImageHealthMetadata: (payload: {
+    imageModels?: ImageModelHealthSummary[];
+    dailyImageLocalUsage?: DailyImageLocalUsage | null;
+  }) => void;
   setImageMode: (enabled: boolean) => void;
   toggleImageMode: () => void;
 
@@ -72,6 +143,26 @@ interface WorkspaceState {
     threadId: string,
     messages: UnifiedMessage[]
   ) => Promise<void>;
+  appendMessageToThread: (
+    threadId: string,
+    message: UnifiedMessage
+  ) => Promise<void>;
+  updateMessageInThread: (
+    threadId: string,
+    messageId: string,
+    updater: (msg: UnifiedMessage) => UnifiedMessage
+  ) => Promise<void>;
+  saveInlineThreadImage: (options: {
+    threadId: string;
+    imageId: string;
+    creationMetadata: CreationMetadataInput;
+    base64Data: string;
+  }) => Promise<{ threadUrl: string; creation: ImageCreationRecord } | null>;
+  addCreationFromBase64: (
+    metadata: CreationMetadataInput,
+    base64Data: string
+  ) => Promise<ImageCreationRecord | null>;
+  deleteCreation: (creationId: string) => Promise<void>;
 
   editUserMessage: (
     threadId: string,
@@ -115,6 +206,13 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   searchQuery: "",
 
   selectedModelId: CHAT_MODEL_CATALOG[0]?.id ?? "openai/gpt-oss-120b",
+  selectedImageModelId:
+    IMAGE_MODEL_CATALOG[0]?.id ?? "@cf/black-forest-labs/flux-1-schnell",
+  imageStyle: "None",
+  imageAspectRatio: "1:1",
+  availableImageModels: [],
+  dailyImageLocalUsage: null,
+  creations: [],
   imageMode: false,
   drafts: {},
   pendingSubmission: null,
@@ -144,13 +242,16 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     }
 
     try {
-      const [threads, drafts] = await Promise.all([
+      const [rawThreads, drafts, creations] = await Promise.all([
         conversationRepository.listThreads(),
         conversationRepository.listDrafts(),
+        creationStorage.listCreations(),
       ]);
+      const threads = sanitizeInterruptedThreads(rawThreads);
       set({
         threads,
         drafts,
+        creations,
         hydratedNowIso: new Date().toISOString(),
         sidebarCollapsed: collapsed,
         initialized: true,
@@ -161,6 +262,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       set({
         threads: [],
         drafts: {},
+        creations: [],
         hydratedNowIso: new Date().toISOString(),
         sidebarCollapsed: collapsed,
         initialized: true,
@@ -179,6 +281,11 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         CHAT_MODEL_CATALOG.some((m) => m.id === state.selectedModelId)
           ? state.selectedModelId
           : readiness.configuredChatModel,
+      selectedImageModelId:
+        state.selectedImageModelId &&
+        IMAGE_MODEL_CATALOG.some((m) => m.id === state.selectedImageModelId)
+          ? state.selectedImageModelId
+          : readiness.configuredImageModel,
     })),
 
   setActiveThreadId: (id) => {
@@ -219,6 +326,21 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   setSelectedModelId: (modelId) => set({ selectedModelId: modelId }),
 
+  setSelectedImageModelId: (modelId) => set({ selectedImageModelId: modelId }),
+
+  setImageStyle: (style) => set({ imageStyle: style }),
+
+  setImageAspectRatio: (aspectRatio) => set({ imageAspectRatio: aspectRatio }),
+
+  setImageHealthMetadata: ({ imageModels, dailyImageLocalUsage }) =>
+    set((state) => ({
+      availableImageModels: imageModels ?? state.availableImageModels,
+      dailyImageLocalUsage:
+        dailyImageLocalUsage !== undefined
+          ? dailyImageLocalUsage
+          : state.dailyImageLocalUsage,
+    })),
+
   setImageMode: (enabled) => set({ imageMode: enabled }),
 
   toggleImageMode: () => set((state) => ({ imageMode: !state.imageMode })),
@@ -248,19 +370,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const now = new Date().toISOString();
     const threadId = createStableId("thr");
     const selectedModelId = get().selectedModelId;
-
-    const initialMessages: UnifiedMessage[] = explicitImageMode
-      ? [
-          {
-            id: createStableId("msg"),
-            threadId,
-            role: "user",
-            parts: [{ kind: "text", text: trimmed }],
-            status: "completed",
-            createdAt: now,
-          },
-        ]
-      : [];
+    const selectedImageModelId = get().selectedImageModelId;
+    const imageStyle = get().imageStyle;
+    const imageAspectRatio = get().imageAspectRatio;
 
     const thread: ConversationThread = {
       id: threadId,
@@ -268,7 +380,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       pinned: false,
       createdAt: now,
       updatedAt: now,
-      messages: initialMessages,
+      messages: [],
       preferredChatModelId: selectedModelId,
     };
 
@@ -281,14 +393,15 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         hydratedNowIso: now,
         viewingFixture: false,
         drafts: nextDrafts,
-        pendingSubmission: explicitImageMode
-          ? null
-          : {
-              threadId: thread.id,
-              promptText: trimmed,
-              modelId: selectedModelId,
-              explicitImageMode: false,
-            },
+        pendingSubmission: {
+          threadId: thread.id,
+          promptText: trimmed,
+          modelId: selectedModelId,
+          explicitImageMode,
+          imageModelId: selectedImageModelId,
+          imageStyle,
+          imageAspectRatio,
+        },
       };
     });
 
@@ -353,6 +466,149 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       set({
         storageError:
           "Unable to save updated messages to IndexedDB; changes remain active in memory.",
+      });
+    }
+  },
+
+  appendMessageToThread: async (threadId, message) => {
+    const existing = get().threads.find((t) => t.id === threadId);
+    if (!existing) {
+      return;
+    }
+    const now = new Date().toISOString();
+    const firstUserText =
+      message.role === "user"
+        ? (message.parts.find((p) => p.kind === "text")?.text ?? "")
+        : "";
+
+    const updatedThread: ConversationThread = {
+      ...existing,
+      title:
+        existing.title === "New conversation" && firstUserText
+          ? deriveThreadTitle(firstUserText)
+          : existing.title,
+      updatedAt: now,
+      messages: [...existing.messages, message],
+    };
+
+    set((state) => ({
+      threads: [
+        updatedThread,
+        ...state.threads.filter((t) => t.id !== threadId),
+      ],
+      hydratedNowIso: now,
+    }));
+
+    try {
+      await conversationRepository.saveThread(updatedThread);
+    } catch {
+      set({
+        storageError:
+          "Unable to save new message to IndexedDB; changes remain active in memory.",
+      });
+    }
+  },
+
+  updateMessageInThread: async (threadId, messageId, updater) => {
+    const existing = get().threads.find((t) => t.id === threadId);
+    if (!existing) {
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const updatedThread: ConversationThread = {
+      ...existing,
+      updatedAt: now,
+      messages: existing.messages.map((msg) =>
+        msg.id === messageId ? updater(msg) : msg
+      ),
+    };
+
+    set((state) => ({
+      threads: [
+        updatedThread,
+        ...state.threads.filter((t) => t.id !== threadId),
+      ],
+      hydratedNowIso: now,
+    }));
+
+    try {
+      await conversationRepository.saveThread(updatedThread);
+    } catch {
+      set({
+        storageError:
+          "Unable to update message in IndexedDB; changes remain active in memory.",
+      });
+    }
+  },
+
+  saveInlineThreadImage: async ({
+    threadId,
+    imageId,
+    creationMetadata,
+    base64Data,
+  }) => {
+    try {
+      const [{ url }, creation] = await Promise.all([
+        saveThreadImageFromBase64({
+          imageId,
+          threadId,
+          mimeType: creationMetadata.mimeType,
+          base64Data,
+          createdAt: creationMetadata.createdAt,
+        }),
+        creationStorage.saveCreationFromBase64(creationMetadata, base64Data),
+      ]);
+
+      set((state) => ({
+        creations: [
+          creation,
+          ...state.creations.filter((item) => item.id !== creation.id),
+        ],
+      }));
+
+      return { threadUrl: url, creation };
+    } catch {
+      set({
+        storageError:
+          "Unable to persist generated image to local IndexedDB storage.",
+      });
+      return null;
+    }
+  },
+
+  addCreationFromBase64: async (metadata, base64Data) => {
+    try {
+      const creation = await creationStorage.saveCreationFromBase64(
+        metadata,
+        base64Data
+      );
+      set((state) => ({
+        creations: [
+          creation,
+          ...state.creations.filter((item) => item.id !== creation.id),
+        ],
+      }));
+      return creation;
+    } catch {
+      set({
+        storageError:
+          "Unable to persist creation to local IndexedDB storage.",
+      });
+      return null;
+    }
+  },
+
+  deleteCreation: async (creationId) => {
+    set((state) => ({
+      creations: state.creations.filter((item) => item.id !== creationId),
+    }));
+
+    try {
+      await creationStorage.deleteCreation(creationId);
+    } catch {
+      set({
+        storageError: "Unable to delete creation from IndexedDB.",
       });
     }
   },

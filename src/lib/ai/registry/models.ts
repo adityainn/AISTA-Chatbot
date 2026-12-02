@@ -1,5 +1,5 @@
 import type { ProviderReadiness } from "@/lib/ai/config";
-import type { ImageAspectRatio } from "@/types/ai";
+import type { ImageAspectRatio, ImageStylePreset } from "@/types/ai";
 
 /**
  * Central model & capability registry.
@@ -31,6 +31,11 @@ export interface ChatModelSpec {
   freeTierNotes: string;
 }
 
+export interface ImageDimensions {
+  width: number;
+  height: number;
+}
+
 export interface ImageModelSpec {
   id: string;
   providerId: "cloudflare";
@@ -39,10 +44,88 @@ export interface ImageModelSpec {
   description: string;
   modality: "image";
   license: string;
+  commercialUseNotes: string;
+  zeroDataRetention: boolean;
   supportsCustomDimensions: boolean;
   supportedAspectRatios: ImageAspectRatio[];
+  dimensionsByAspectRatio: Partial<Record<ImageAspectRatio, ImageDimensions>>;
+  supportsSteps: boolean;
+  minSteps: number;
   maxSteps: number;
+  defaultSteps: number;
+  supportsGuidance: boolean;
+  defaultGuidance?: number;
+  supportsSeed: boolean;
+  isHighNeuronCost: boolean;
+  estimatedNeuronsPerRun: (params: {
+    width: number;
+    height: number;
+    steps: number;
+  }) => number;
   freeTierNotes: string;
+}
+
+export const IMAGE_STYLE_PRESETS: readonly {
+  id: ImageStylePreset;
+  label: string;
+  promptSuffix: string;
+}[] = [
+  { id: "None", label: "None (exact prompt)", promptSuffix: "" },
+  {
+    id: "Photorealistic",
+    label: "Photorealistic",
+    promptSuffix: "photorealistic, natural lighting, sharp optical detail",
+  },
+  {
+    id: "Cinematic",
+    label: "Cinematic",
+    promptSuffix: "cinematic composition, dramatic lighting, filmic atmosphere",
+  },
+  {
+    id: "Digital art",
+    label: "Digital art",
+    promptSuffix: "refined digital art, cohesive color harmony, detailed brushwork",
+  },
+  {
+    id: "Anime",
+    label: "Anime",
+    promptSuffix: "clean anime illustration style, expressive linework, cel shading",
+  },
+  {
+    id: "Illustration",
+    label: "Illustration",
+    promptSuffix: "editorial illustration style, crisp shapes, textured shading",
+  },
+  {
+    id: "Architectural",
+    label: "Architectural",
+    promptSuffix: "architectural photography, balanced geometry, clean perspective",
+  },
+  {
+    id: "Minimalist",
+    label: "Minimalist",
+    promptSuffix: "minimalist aesthetic, restrained palette, clean negative space",
+  },
+  {
+    id: "3D render",
+    label: "3D render",
+    promptSuffix: "physically based 3D render, studio global illumination, clean surfaces",
+  },
+] as const;
+
+export function applyImageStylePreset(
+  prompt: string,
+  style?: ImageStylePreset
+): string {
+  const cleanPrompt = prompt.trim();
+  if (!style || style === "None") {
+    return cleanPrompt;
+  }
+  const preset = IMAGE_STYLE_PRESETS.find((item) => item.id === style);
+  if (!preset || !preset.promptSuffix) {
+    return cleanPrompt;
+  }
+  return `${cleanPrompt}, ${preset.promptSuffix}`.slice(0, 2_048);
 }
 
 export const CHAT_MODEL_CATALOG: readonly ChatModelSpec[] = [
@@ -99,14 +182,30 @@ export const IMAGE_MODEL_CATALOG: readonly ImageModelSpec[] = [
     providerName: "Cloudflare Workers AI",
     displayName: "FLUX.1 [schnell]",
     description:
-      "Fast 12B rectified flow model for sharp text-to-image generation.",
+      "Fast 12B rectified flow model (default). Best Neuron efficiency on Cloudflare's free tier.",
     modality: "image",
     license: "Apache 2.0",
+    commercialUseNotes:
+      "Apache 2.0 open weights permit commercial & public use subject to Cloudflare Acceptable Use.",
+    zeroDataRetention: true,
     supportsCustomDimensions: false,
     supportedAspectRatios: ["1:1"],
+    dimensionsByAspectRatio: {
+      "1:1": { width: 1024, height: 1024 },
+    },
+    supportsSteps: true,
+    minSteps: 1,
     maxSteps: 8,
+    defaultSteps: 4,
+    supportsGuidance: false,
+    supportsSeed: true,
+    isHighNeuronCost: false,
+    estimatedNeuronsPerRun: ({ width, height, steps }) => {
+      const tiles = Math.max(1, (width / 512) * (height / 512));
+      return Math.round((4.8 * tiles + 9.6 * steps) * 10) / 10;
+    },
     freeTierNotes:
-      "Shares Cloudflare's 10,000 free Neurons/day pool (4.80/tile + 9.60/step).",
+      "4.80 Neurons/512×512 tile + 9.60 Neurons/step inside Cloudflare's 10,000 free Neurons/day pool.",
   },
   {
     id: "@cf/leonardo/lucid-origin",
@@ -114,14 +213,35 @@ export const IMAGE_MODEL_CATALOG: readonly ImageModelSpec[] = [
     providerName: "Cloudflare Workers AI",
     displayName: "Leonardo Lucid Origin",
     description:
-      "Prompt-responsive image model supporting custom dimensions and zero data retention.",
+      "Prompt-responsive partner model supporting custom aspect ratios and zero data retention.",
     modality: "image",
     license: "Leonardo Partner Terms",
+    commercialUseNotes:
+      "Partner model governed by Leonardo.ai terms and Cloudflare platform agreements.",
+    zeroDataRetention: true,
     supportsCustomDimensions: true,
     supportedAspectRatios: ["1:1", "16:9", "9:16", "4:3", "3:4"],
+    dimensionsByAspectRatio: {
+      "1:1": { width: 1024, height: 1024 },
+      "16:9": { width: 1280, height: 720 },
+      "9:16": { width: 720, height: 1280 },
+      "4:3": { width: 1152, height: 864 },
+      "3:4": { width: 864, height: 1152 },
+    },
+    supportsSteps: true,
+    minSteps: 1,
     maxSteps: 40,
+    defaultSteps: 20,
+    supportsGuidance: true,
+    defaultGuidance: 4.5,
+    supportsSeed: true,
+    isHighNeuronCost: true,
+    estimatedNeuronsPerRun: ({ width, height, steps }) => {
+      const tiles = Math.max(1, (width / 512) * (height / 512));
+      return Math.round((636 * tiles + 12 * steps) * 10) / 10;
+    },
     freeTierNotes:
-      "Higher Neuron cost (636/tile + 12/step) within the 10,000 free Neurons/day limit.",
+      "High Neuron cost (~636/tile + 12/step). A single image can consume >2,500 of the 10,000 free Neurons/day.",
   },
 ] as const;
 
@@ -198,4 +318,24 @@ export function getConfiguredImageModels(
     return [];
   }
   return [...IMAGE_MODEL_CATALOG];
+}
+
+export function resolveAllowlistedImageModel(
+  requestedModelId: string | undefined,
+  readiness: ProviderReadiness
+): ImageModelSpec | null {
+  const configured = getConfiguredImageModels(readiness);
+  if (configured.length === 0) {
+    return null;
+  }
+
+  if (requestedModelId) {
+    return configured.find((m) => m.id === requestedModelId) ?? null;
+  }
+
+  return (
+    configured.find((m) => m.id === readiness.configuredImageModel) ??
+    configured[0] ??
+    null
+  );
 }
