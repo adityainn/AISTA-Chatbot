@@ -28,6 +28,7 @@ import {
   X,
 } from "lucide-react";
 import { useTheme } from "next-themes";
+import { useAuth } from "@/components/auth/auth-provider";
 import { AistaLogo } from "@/components/brand/aista-logo";
 import { groupConversationsByDate } from "@/lib/persistence/date-grouping";
 import { searchThreadsByQuery } from "@/lib/persistence/thread-helpers";
@@ -242,6 +243,7 @@ function SidebarContent({
   const pathname = usePathname();
   const router = useRouter();
   const { theme, setTheme } = useTheme();
+  const { user, supabaseConfigured } = useAuth();
   const mounted = useIsMounted();
 
   const threads = useWorkspaceStore((s) => s.threads);
@@ -411,7 +413,9 @@ function SidebarContent({
             <Plus className="size-3.5 text-brand-accent" aria-hidden="true" />
             <span>New Chat</span>
           </span>
-          <span className="text-[10px] text-muted-foreground">Local</span>
+          <span className="text-[10px] text-muted-foreground">
+            {user ? "Cloud" : "Local"}
+          </span>
         </button>
 
         <div className="relative">
@@ -546,9 +550,15 @@ function SidebarContent({
               <User className="size-3.5" aria-hidden="true" />
             </span>
             <div className="min-w-0">
-              <p className="truncate text-xs font-medium text-foreground">Guest</p>
+              <p className="truncate text-xs font-medium text-foreground">
+                {user ? user.displayName : "Guest"}
+              </p>
               <p className="truncate text-[10px] text-muted-foreground">
-                Local workspace
+                {user
+                  ? "Cloud synced"
+                  : supabaseConfigured
+                    ? "Local · Sign in to sync"
+                    : "Local workspace"}
               </p>
             </div>
           </div>

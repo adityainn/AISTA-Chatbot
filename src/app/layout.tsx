@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { AuthProvider } from "@/components/auth/auth-provider";
 import { WorkspaceShell } from "@/components/shell/workspace-shell";
 import { ThemeProvider } from "@/components/theme/theme-provider";
 import { getProviderReadiness } from "@/lib/ai/config";
@@ -44,7 +45,11 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     >
       <body className="min-h-full bg-background font-sans text-foreground antialiased">
         <ThemeProvider>
-          <WorkspaceShell readiness={readiness}>{children}</WorkspaceShell>
+          <AuthProvider
+            supabaseConfigured={Boolean(readiness.supabaseConfigured)}
+          >
+            <WorkspaceShell readiness={readiness}>{children}</WorkspaceShell>
+          </AuthProvider>
         </ThemeProvider>
       </body>
     </html>

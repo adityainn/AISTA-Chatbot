@@ -24,7 +24,13 @@ function useIsMounted() {
 /**
  * Accessible segmented theme selector supporting Dark (default), Light, and System.
  */
-export function ThemeToggle({ className }: { className?: string }) {
+export function ThemeToggle({
+  className,
+  compactOnMobile = false,
+}: {
+  className?: string;
+  compactOnMobile?: boolean;
+}) {
   const { theme, setTheme } = useTheme();
   const mounted = useIsMounted();
 
@@ -46,16 +52,19 @@ export function ThemeToggle({ className }: { className?: string }) {
             key={value}
             type="button"
             onClick={() => setTheme(value)}
+            aria-label={`${label} theme`}
             aria-pressed={isActive}
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
+              "inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring sm:px-2.5",
               isActive
                 ? "bg-surface-elevated text-foreground shadow-xs"
                 : "text-muted-foreground hover:text-foreground"
             )}
           >
-            <Icon className="size-3.5" aria-hidden="true" />
-            <span>{label}</span>
+            <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+            <span className={compactOnMobile ? "hidden sm:inline" : undefined}>
+              {label}
+            </span>
           </button>
         );
       })}
