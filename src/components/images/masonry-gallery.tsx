@@ -10,6 +10,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { ImageLightbox } from "@/components/chat/image-lightbox";
+import { ResilientImage } from "@/components/ui/resilient-image";
 import {
   buildSanitizedImageFilename,
   triggerImageDownload,
@@ -79,10 +80,10 @@ export function MasonryGallery({
                 aria-label={`Preview creation: ${item.prompt}`}
                 className="relative block w-full overflow-hidden bg-surface-main text-left focus-visible:outline-2 focus-visible:outline-ring"
               >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
+                <ResilientImage
                   src={item.dataUrl}
                   alt={item.prompt}
+                  creationId={item.id}
                   className="block h-auto w-full object-contain"
                 />
                 <span className="pointer-events-none absolute right-2 top-2 inline-flex items-center gap-1 rounded-md border border-white/15 bg-black/70 px-2 py-0.5 text-[11px] text-white opacity-0 transition-opacity group-hover:opacity-100">

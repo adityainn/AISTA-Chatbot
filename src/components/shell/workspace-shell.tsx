@@ -10,14 +10,29 @@ import {
   X,
 } from "lucide-react";
 import { AistaLogo } from "@/components/brand/aista-logo";
+import { useAuth } from "@/components/auth/auth-provider";
+import { GuestImportDialog } from "@/components/auth/guest-import-dialog";
+import { UserProfileMenu } from "@/components/auth/user-menu";
 import { AppSidebar } from "@/components/shell/app-sidebar";
 import { HelpModal } from "@/components/shell/help-modal";
 import { RightPanel } from "@/components/shell/right-panel";
 import { SettingsModal } from "@/components/shell/settings-modal";
 import type { ProviderReadiness } from "@/lib/ai/config";
+import {
+  detectEligibleGuestMigration,
+  isGuestImportDismissedForUser,
+  type GuestImportCandidateSummary,
+} from "@/lib/persistence/guest-migration";
 import { RICH_CONVERSATION_FIXTURE } from "@/lib/persistence/fixtures";
 import { cn } from "@/lib/utils";
 import { useWorkspaceStore } from "@/stores/workspace-store";
+
+const AUTH_ROUTES = new Set([
+  "/login",
+  "/signup",
+  "/forgot-password",
+  "/reset-password",
+]);
 
 interface WorkspaceShellProps {
   readiness: ProviderReadiness;
@@ -26,9 +41,16 @@ interface WorkspaceShellProps {
 
 export function WorkspaceShell({ readiness, children }: WorkspaceShellProps) {
   const pathname = usePathname();
+  const isAuthRoute = AUTH_ROUTES.has(pathname);
+  const { user, loading: authLoading, sessionExpiredNotice, clearSessionExpiredNotice } = useAuth();
   const searchInputRef = React.useRef<HTMLInputElement>(null);
 
-  const hydrate = useWorkspaceStore((s) => s.hydrate);
+  const [importCandidates, setImportCandidates] =
+    React.useState<GuestImportCandidateSummary | null>(null);
+  const [importDialogOpen, setImportDialogOpen] = React.useState(false);
+  const checkedMigrationUserRef = React.useRef<string | null>(null);
+
+  const syncAuthAccount = useWorkspaceStore((s) => s.syncAuthAccount);
   const setReadiness = useWorkspaceStore((s) => s.setReadiness);
   const setImageHealthMetadata = useWorkspaceStore(
     (s) => s.setImageHealthMetadata
@@ -47,7 +69,6 @@ export function WorkspaceShell({ readiness, children }: WorkspaceShellProps) {
 
   React.useEffect(() => {
     setReadiness(readiness);
-    void hydrate();
 
     let cancelled = false;
     fetch("/api/health/models", { cache: "no-store" })
@@ -60,6 +81,8 @@ export function WorkspaceShell({ readiness, children }: WorkspaceShellProps) {
           ...readiness,
           groqChatConfigured: Boolean(data.chatConfigured),
           cloudflareImageConfigured: Boolean(data.imageConfigured),
+          supabaseConfigured: Boolean(data.supabaseConfigured),
+          upstashConfigured: Boolean(data.upstashConfigured),
           publicAiEnabled: Boolean(data.publicAiEnabled),
           configuredChatModel:
             typeof data.defaultChatModelId === "string"
@@ -85,7 +108,46 @@ export function WorkspaceShell({ readiness, children }: WorkspaceShellProps) {
     return () => {
       cancelled = true;
     };
-  }, [readiness, setReadiness, setImageHealthMetadata, hydrate]);
+  }, [readiness, setReadiness, setImageHealthMetadata]);
+
+  React.useEffect(() => {
+    if (authLoading) {
+      return;
+    }
+    void syncAuthAccount(user?.id ?? null);
+  }, [authLoading, user?.id, syncAuthAccount]);
+
+  React.useEffect(() => {
+    if (authLoading || !user?.id || isAuthRoute) {
+      return;
+    }
+    if (checkedMigrationUserRef.current === user.id) {
+      return;
+    }
+    if (isGuestImportDismissedForUser(user.id)) {
+      checkedMigrationUserRef.current = user.id;
+      return;
+    }
+
+    let cancelled = false;
+    checkedMigrationUserRef.current = user.id;
+    void detectEligibleGuestMigration(user.id)
+      .then((candidates) => {
+        if (cancelled) return;
+        if (
+          candidates.schemaReady &&
+          (candidates.threads.length > 0 || candidates.creations.length > 0)
+        ) {
+          setImportCandidates(candidates);
+          setImportDialogOpen(true);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authLoading, user?.id, isAuthRoute]);
 
   React.useEffect(() => {
     const handleShortcuts = (event: KeyboardEvent) => {
@@ -116,9 +178,14 @@ export function WorkspaceShell({ readiness, children }: WorkspaceShellProps) {
     if (pathname === "/explore") return "Explore";
     if (pathname === "/creations") return "My Creations";
     if (pathname === "/library") return "Library";
+    if (pathname === "/settings") return "Settings";
     if (activeThread) return activeThread.title;
     return "AISTA";
   })();
+
+  if (isAuthRoute) {
+    return <>{children}</>;
+  }
 
   return (
     <div className="flex h-dvh w-full overflow-hidden bg-surface-main text-foreground">
@@ -181,8 +248,33 @@ export function WorkspaceShell({ readiness, children }: WorkspaceShellProps) {
                 {isImageRoute ? "Specs" : "Details"}
               </span>
             </button>
+
+            <UserProfileMenu />
           </div>
         </header>
+
+        {sessionExpiredNotice ? (
+          <div
+            role="status"
+            className="flex items-center justify-between gap-3 border-b border-border bg-surface-elevated px-4 py-2 text-xs text-muted-foreground"
+          >
+            <span className="inline-flex items-center gap-2">
+              <AlertCircle
+                className="size-3.5 shrink-0 text-brand-accent"
+                aria-hidden="true"
+              />
+              <span>{sessionExpiredNotice}</span>
+            </span>
+            <button
+              type="button"
+              onClick={clearSessionExpiredNotice}
+              aria-label="Dismiss session notice"
+              className="rounded p-1 hover:bg-accent hover:text-foreground"
+            >
+              <X className="size-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        ) : null}
 
         {storageError ? (
           <div
@@ -213,6 +305,14 @@ export function WorkspaceShell({ readiness, children }: WorkspaceShellProps) {
       <RightPanel />
       <SettingsModal />
       <HelpModal />
+      {user?.id ? (
+        <GuestImportDialog
+          open={importDialogOpen}
+          userId={user.id}
+          candidates={importCandidates}
+          onClose={() => setImportDialogOpen(false)}
+        />
+      ) : null}
     </div>
   );
 }

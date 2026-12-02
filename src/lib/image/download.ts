@@ -37,11 +37,35 @@ export function triggerImageDownload(url: string, filename: string): void {
   if (typeof document === "undefined") {
     return;
   }
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.rel = "noopener noreferrer";
-  document.body.appendChild(anchor);
-  anchor.click();
-  document.body.removeChild(anchor);
+
+  const clickAnchor = (href: string) => {
+    const anchor = document.createElement("a");
+    anchor.href = href;
+    anchor.download = filename;
+    anchor.rel = "noopener noreferrer";
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+  };
+
+  // Cross-origin Supabase signed URLs ignore HTML5 download attribute unless fetched as Blob.
+  if (
+    url.startsWith("http") &&
+    typeof window !== "undefined" &&
+    !url.startsWith(window.location.origin)
+  ) {
+    void fetch(url)
+      .then((res) => (res.ok ? res.blob() : Promise.reject(new Error("fetch"))))
+      .then((blob) => {
+        const objectUrl = URL.createObjectURL(blob);
+        clickAnchor(objectUrl);
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 5_000);
+      })
+      .catch(() => {
+        clickAnchor(url);
+      });
+    return;
+  }
+
+  clickAnchor(url);
 }

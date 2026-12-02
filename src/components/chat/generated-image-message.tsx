@@ -17,6 +17,7 @@ import {
   Square,
 } from "lucide-react";
 import { ImageLightbox } from "@/components/chat/image-lightbox";
+import { ResilientImage } from "@/components/ui/resilient-image";
 import {
   buildSanitizedImageFilename,
   triggerImageDownload,
@@ -214,10 +215,10 @@ export function GeneratedImageMessage({
               aria-label="Open full-screen image preview"
               className="group relative block w-full overflow-hidden focus-visible:outline-2 focus-visible:outline-ring"
             >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
+              <ResilientImage
                 src={part.url}
                 alt={part.prompt}
+                creationId={part.imageId}
                 className="block max-h-[520px] w-full bg-surface-main object-contain"
               />
               <span className="pointer-events-none absolute right-2.5 top-2.5 inline-flex items-center gap-1 rounded-md border border-white/15 bg-black/70 px-2 py-1 text-[11px] text-white opacity-0 transition-opacity group-hover:opacity-100">

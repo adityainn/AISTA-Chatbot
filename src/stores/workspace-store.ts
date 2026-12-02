@@ -7,13 +7,16 @@ import {
   IMAGE_MODEL_CATALOG,
 } from "@/lib/ai/registry/models";
 import { conversationRepository } from "@/lib/persistence/indexeddb-repository";
+import { supabaseConversationRepository } from "@/lib/persistence/supabase-repository";
 import { saveThreadImageFromBase64 } from "@/lib/persistence/thread-images";
 import {
   createStableId,
   deriveThreadTitle,
   updateMessageTextInThread,
 } from "@/lib/persistence/thread-helpers";
+import { revokeAllObjectUrls } from "@/lib/persistence/workspace-db";
 import { creationStorage } from "@/lib/storage/indexeddb-creations";
+import { supabaseCreationStorage } from "@/lib/storage/supabase-creations";
 import type { CreationMetadataInput } from "@/lib/storage/types";
 import type {
   ConversationThread,
@@ -89,6 +92,8 @@ export function registerActiveStreamStopper(fn: (() => void) | null): void {
 interface WorkspaceState {
   initialized: boolean;
   isHydrating: boolean;
+  authUserId: string | null;
+  storageMode: "guest-local" | "cloud";
   hydratedNowIso: string | null;
   storageError: string | null;
   readiness: ProviderReadiness;
@@ -117,6 +122,8 @@ interface WorkspaceState {
   helpOpen: boolean;
 
   hydrate: () => Promise<void>;
+  syncAuthAccount: (userId: string | null) => Promise<void>;
+  refreshCloudWorkspace: () => Promise<void>;
   setReadiness: (readiness: ProviderReadiness) => void;
   setActiveThreadId: (id: string | null) => void;
   setViewingFixture: (enabled: boolean) => void;
@@ -188,15 +195,43 @@ interface WorkspaceState {
 const DEFAULT_READINESS: ProviderReadiness = {
   groqChatConfigured: false,
   cloudflareImageConfigured: false,
+  supabaseConfigured: false,
+  upstashConfigured: false,
   publicAiEnabled: false,
   configuredChatModel: CHAT_MODEL_CATALOG[0]?.id ?? "openai/gpt-oss-120b",
   configuredFastModel: CHAT_MODEL_CATALOG[1]?.id ?? "openai/gpt-oss-20b",
   configuredImageModel: "@cf/black-forest-labs/flux-1-schnell",
 };
 
+function getDraftScopeKey(authUserId: string | null, rawScope: string): string {
+  return authUserId ? `user:${authUserId}:${rawScope}` : rawScope;
+}
+
+async function persistThreadRecord(
+  isCloud: boolean,
+  thread: ConversationThread
+): Promise<string | null> {
+  try {
+    if (isCloud) {
+      await supabaseConversationRepository.saveThread(thread);
+    } else {
+      await conversationRepository.saveThread(thread);
+    }
+    return null;
+  } catch (error) {
+    return error instanceof Error && error.message
+      ? error.message
+      : isCloud
+        ? "Unable to sync conversation to cloud storage."
+        : "Unable to persist this conversation to IndexedDB.";
+  }
+}
+
 export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   initialized: false,
   isHydrating: false,
+  authUserId: null,
+  storageMode: "guest-local",
   hydratedNowIso: null,
   storageError: null,
   readiness: DEFAULT_READINESS,
@@ -229,8 +264,39 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     if (get().initialized || get().isHydrating) {
       return;
     }
+    await get().syncAuthAccount(get().authUserId);
+  },
 
-    set({ isHydrating: true });
+  syncAuthAccount: async (userId) => {
+    const prevUserId = get().authUserId;
+    const isSwitchingAccount = prevUserId !== userId;
+
+    if (!isSwitchingAccount && get().initialized) {
+      return;
+    }
+
+    if (isSwitchingAccount && activeStreamAbortHandler) {
+      activeStreamAbortHandler();
+    }
+
+    if (isSwitchingAccount) {
+      revokeAllObjectUrls();
+      set({
+        authUserId: userId,
+        storageMode: userId ? "cloud" : "guest-local",
+        threads: [],
+        activeThreadId: null,
+        viewingFixture: false,
+        creations: [],
+        drafts: {},
+        pendingSubmission: null,
+        storageError: null,
+        initialized: false,
+        isHydrating: true,
+      });
+    } else {
+      set({ isHydrating: true });
+    }
 
     let collapsed = false;
     try {
@@ -243,23 +309,64 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     }
 
     try {
-      const [rawThreads, drafts, creations] = await Promise.all([
-        conversationRepository.listThreads(),
-        conversationRepository.listDrafts(),
-        creationStorage.listCreations(),
-      ]);
-      const threads = sanitizeInterruptedThreads(rawThreads);
-      set({
-        threads,
-        drafts,
-        creations,
-        hydratedNowIso: new Date().toISOString(),
-        sidebarCollapsed: collapsed,
-        initialized: true,
-        isHydrating: false,
-        storageError: null,
-      });
-    } catch {
+      if (userId) {
+        const [rawThreads, creations, prefRes] = await Promise.all([
+          supabaseConversationRepository.listThreads(),
+          supabaseCreationStorage.listCreations("creation"),
+          fetch("/api/preferences", { cache: "no-store" })
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null),
+        ]);
+        const threads = sanitizeInterruptedThreads(rawThreads);
+        const prefs = prefRes?.preferences as
+          | {
+              preferredChatModel?: string | null;
+              preferredImageModel?: string | null;
+              defaultAspectRatio?: ImageAspectRatio;
+              defaultImageStyle?: ImageStylePreset;
+            }
+          | undefined;
+
+        set((state) => ({
+          threads,
+          creations,
+          hydratedNowIso: new Date().toISOString(),
+          sidebarCollapsed: collapsed,
+          selectedModelId:
+            prefs?.preferredChatModel &&
+            CHAT_MODEL_CATALOG.some((m) => m.id === prefs.preferredChatModel)
+              ? prefs.preferredChatModel
+              : state.selectedModelId,
+          selectedImageModelId:
+            prefs?.preferredImageModel &&
+            IMAGE_MODEL_CATALOG.some((m) => m.id === prefs.preferredImageModel)
+              ? prefs.preferredImageModel
+              : state.selectedImageModelId,
+          imageAspectRatio: prefs?.defaultAspectRatio ?? state.imageAspectRatio,
+          imageStyle: prefs?.defaultImageStyle ?? state.imageStyle,
+          initialized: true,
+          isHydrating: false,
+          storageError: null,
+        }));
+      } else {
+        const [rawThreads, drafts, creations] = await Promise.all([
+          conversationRepository.listThreads(),
+          conversationRepository.listDrafts(),
+          creationStorage.listCreations(),
+        ]);
+        const threads = sanitizeInterruptedThreads(rawThreads);
+        set({
+          threads,
+          drafts,
+          creations,
+          hydratedNowIso: new Date().toISOString(),
+          sidebarCollapsed: collapsed,
+          initialized: true,
+          isHydrating: false,
+          storageError: null,
+        });
+      }
+    } catch (error) {
       set({
         threads: [],
         drafts: {},
@@ -269,7 +376,34 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         initialized: true,
         isHydrating: false,
         storageError:
-          "Local IndexedDB storage is unavailable; conversations will stay in memory for this session.",
+          userId
+            ? error instanceof Error && error.message
+              ? error.message
+              : "Cloud workspace sync failed; check Supabase connection or migrations."
+            : "Local IndexedDB storage is unavailable; conversations will stay in memory for this session.",
+      });
+    }
+  },
+
+  refreshCloudWorkspace: async () => {
+    const userId = get().authUserId;
+    if (!userId) return;
+    try {
+      const [rawThreads, creations] = await Promise.all([
+        supabaseConversationRepository.listThreads(),
+        supabaseCreationStorage.listCreations("creation"),
+      ]);
+      set({
+        threads: sanitizeInterruptedThreads(rawThreads),
+        creations,
+        hydratedNowIso: new Date().toISOString(),
+      });
+    } catch (error) {
+      set({
+        storageError:
+          error instanceof Error
+            ? error.message
+            : "Unable to refresh cloud workspace.",
       });
     }
   },
@@ -347,6 +481,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   toggleImageMode: () => set((state) => ({ imageMode: !state.imageMode })),
 
   setDraft: (scopeKey, text) => {
+    const scopedKey = getDraftScopeKey(get().authUserId, scopeKey);
     set((state) => {
       const nextDrafts = { ...state.drafts };
       if (!text) {
@@ -357,7 +492,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       return { drafts: nextDrafts };
     });
 
-    void conversationRepository.saveDraft(scopeKey, text).catch(() => {
+    void conversationRepository.saveDraft(scopedKey, text).catch(() => {
       // Ignore transient draft persistence errors without blocking typing.
     });
   },
@@ -406,16 +541,13 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       };
     });
 
-    try {
-      await Promise.all([
-        conversationRepository.saveThread(thread),
-        conversationRepository.deleteDraft("home"),
-      ]);
-    } catch {
-      set({
-        storageError:
-          "Unable to persist this conversation to IndexedDB; it remains active in memory.",
-      });
+    const isCloud = get().authUserId !== null;
+    const homeDraftScope = getDraftScopeKey(get().authUserId, "home");
+
+    const saveErr = await persistThreadRecord(isCloud, thread);
+    void conversationRepository.deleteDraft(homeDraftScope).catch(() => {});
+    if (saveErr) {
+      set({ storageError: saveErr });
     }
 
     return thread;
@@ -461,13 +593,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       hydratedNowIso: now,
     }));
 
-    try {
-      await conversationRepository.saveThread(updatedThread);
-    } catch {
-      set({
-        storageError:
-          "Unable to save updated messages to IndexedDB; changes remain active in memory.",
-      });
+    const isCloud = get().authUserId !== null;
+    const saveErr = await persistThreadRecord(isCloud, updatedThread);
+    if (saveErr) {
+      set({ storageError: saveErr });
     }
   },
 
@@ -500,13 +629,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       hydratedNowIso: now,
     }));
 
-    try {
-      await conversationRepository.saveThread(updatedThread);
-    } catch {
-      set({
-        storageError:
-          "Unable to save new message to IndexedDB; changes remain active in memory.",
-      });
+    const isCloud = get().authUserId !== null;
+    const saveErr = await persistThreadRecord(isCloud, updatedThread);
+    if (saveErr) {
+      set({ storageError: saveErr });
     }
   },
 
@@ -533,13 +659,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       hydratedNowIso: now,
     }));
 
-    try {
-      await conversationRepository.saveThread(updatedThread);
-    } catch {
-      set({
-        storageError:
-          "Unable to update message in IndexedDB; changes remain active in memory.",
-      });
+    const isCloud = get().authUserId !== null;
+    const saveErr = await persistThreadRecord(isCloud, updatedThread);
+    if (saveErr) {
+      set({ storageError: saveErr });
     }
   },
 
@@ -549,17 +672,43 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     creationMetadata,
     base64Data,
   }) => {
+    const isCloud = get().authUserId !== null;
     try {
-      const [{ url }, creation] = await Promise.all([
-        saveThreadImageFromBase64({
-          imageId,
-          threadId,
-          mimeType: creationMetadata.mimeType,
-          base64Data,
-          createdAt: creationMetadata.createdAt,
-        }),
-        creationStorage.saveCreationFromBase64(creationMetadata, base64Data),
-      ]);
+      let threadUrl: string;
+      let creation: ImageCreationRecord;
+
+      if (isCloud) {
+        const [threadAsset, galleryCreation] = await Promise.all([
+          supabaseCreationStorage.saveThreadImageBase64(
+            {
+              ...creationMetadata,
+              id: imageId,
+              threadId,
+            },
+            base64Data
+          ),
+          supabaseCreationStorage.uploadCreationWithBase64(
+            creationMetadata,
+            base64Data,
+            "creation"
+          ),
+        ]);
+        threadUrl = threadAsset.dataUrl;
+        creation = galleryCreation;
+      } else {
+        const [{ url }, localCreation] = await Promise.all([
+          saveThreadImageFromBase64({
+            imageId,
+            threadId,
+            mimeType: creationMetadata.mimeType,
+            base64Data,
+            createdAt: creationMetadata.createdAt,
+          }),
+          creationStorage.saveCreationFromBase64(creationMetadata, base64Data),
+        ]);
+        threadUrl = url;
+        creation = localCreation;
+      }
 
       set((state) => ({
         creations: [
@@ -568,24 +717,30 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         ],
       }));
 
-      return { threadUrl: url, creation };
+      return { threadUrl, creation };
     } catch (error) {
       set({
         storageError:
           error instanceof Error && error.message
             ? error.message
-            : "Unable to persist generated image to local IndexedDB storage.",
+            : isCloud
+              ? "Unable to persist generated image to private cloud storage."
+              : "Unable to persist generated image to local IndexedDB storage.",
       });
       return null;
     }
   },
 
   addCreationFromBase64: async (metadata, base64Data) => {
+    const isCloud = get().authUserId !== null;
     try {
-      const creation = await creationStorage.saveCreationFromBase64(
-        metadata,
-        base64Data
-      );
+      const creation = isCloud
+        ? await supabaseCreationStorage.uploadCreationWithBase64(
+            metadata,
+            base64Data,
+            "creation"
+          )
+        : await creationStorage.saveCreationFromBase64(metadata, base64Data);
       set((state) => ({
         creations: [
           creation,
@@ -598,33 +753,49 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         storageError:
           error instanceof Error && error.message
             ? error.message
-            : "Unable to persist creation to local IndexedDB storage.",
+            : isCloud
+              ? "Unable to persist creation to cloud storage."
+              : "Unable to persist creation to local IndexedDB storage.",
       });
       return null;
     }
   },
 
   deleteCreation: async (creationId) => {
+    const isCloud = get().authUserId !== null;
     set((state) => ({
       creations: state.creations.filter((item) => item.id !== creationId),
     }));
 
     try {
-      await creationStorage.deleteCreation(creationId);
+      if (isCloud) {
+        await supabaseCreationStorage.deleteCreation(creationId);
+      } else {
+        await creationStorage.deleteCreation(creationId);
+      }
     } catch {
       set({
-        storageError: "Unable to delete creation from IndexedDB.",
+        storageError: isCloud
+          ? "Unable to delete creation from cloud storage."
+          : "Unable to delete creation from IndexedDB.",
       });
     }
   },
 
   clearAllCreations: async () => {
+    const isCloud = get().authUserId !== null;
     set({ creations: [] });
     try {
-      await creationStorage.clearAllCreations();
+      if (isCloud) {
+        await supabaseCreationStorage.clearAllCreations();
+      } else {
+        await creationStorage.clearAllCreations();
+      }
     } catch {
       set({
-        storageError: "Unable to clear My Creations from IndexedDB.",
+        storageError: isCloud
+          ? "Unable to clear cloud creations."
+          : "Unable to clear My Creations from IndexedDB.",
       });
     }
   },
@@ -645,12 +816,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       threads: [updated, ...state.threads.filter((t) => t.id !== threadId)],
     }));
 
-    try {
-      await conversationRepository.saveThread(updated);
-    } catch {
-      set({
-        storageError: "Unable to save edited message to IndexedDB.",
-      });
+    const isCloud = get().authUserId !== null;
+    const saveErr = await persistThreadRecord(isCloud, updated);
+    if (saveErr) {
+      set({ storageError: saveErr });
     }
   },
 
@@ -660,6 +829,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       return;
     }
     const now = new Date().toISOString();
+    const isCloud = get().authUserId !== null;
     set((state) => ({
       threads: state.threads.map((t) =>
         t.id === threadId ? { ...t, title: clean, updatedAt: now } : t
@@ -667,13 +837,23 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     }));
 
     try {
-      await conversationRepository.renameThread(threadId, clean);
+      if (isCloud) {
+        await supabaseConversationRepository.renameThread(threadId, clean);
+      } else {
+        await conversationRepository.renameThread(threadId, clean);
+      }
     } catch {
-      set({ storageError: "Unable to rename conversation in IndexedDB." });
+      set({
+        storageError: isCloud
+          ? "Unable to rename cloud conversation."
+          : "Unable to rename conversation in IndexedDB.",
+      });
     }
   },
 
   deleteThread: async (threadId) => {
+    const isCloud = get().authUserId !== null;
+    const draftKey = getDraftScopeKey(get().authUserId, threadId);
     set((state) => {
       const nextDrafts = { ...state.drafts };
       delete nextDrafts[threadId];
@@ -687,11 +867,17 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
     try {
       await Promise.all([
-        conversationRepository.deleteThread(threadId),
-        conversationRepository.deleteDraft(threadId),
+        isCloud
+          ? supabaseConversationRepository.deleteThread(threadId)
+          : conversationRepository.deleteThread(threadId),
+        conversationRepository.deleteDraft(draftKey),
       ]);
     } catch {
-      set({ storageError: "Unable to delete conversation from IndexedDB." });
+      set({
+        storageError: isCloud
+          ? "Unable to delete cloud conversation."
+          : "Unable to delete conversation from IndexedDB.",
+      });
     }
   },
 
@@ -701,6 +887,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       return;
     }
     const nextPinned = !target.pinned;
+    const isCloud = get().authUserId !== null;
 
     set((state) => ({
       threads: state.threads.map((t) =>
@@ -709,13 +896,23 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     }));
 
     try {
-      await conversationRepository.togglePinThread(threadId, nextPinned);
+      if (isCloud) {
+        await supabaseConversationRepository.togglePinThread(threadId, nextPinned);
+      } else {
+        await conversationRepository.togglePinThread(threadId, nextPinned);
+      }
     } catch {
-      set({ storageError: "Unable to update pinned status in IndexedDB." });
+      set({
+        storageError: isCloud
+          ? "Unable to update cloud pin status."
+          : "Unable to update pinned status in IndexedDB.",
+      });
     }
   },
 
   clearAllConversations: async () => {
+    const isCloud = get().authUserId !== null;
+    const currentIds = get().threads.map((t) => t.id);
     set({
       threads: [],
       activeThreadId: null,
@@ -724,9 +921,19 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       pendingSubmission: null,
     });
     try {
-      await conversationRepository.clearAllThreads();
+      if (isCloud) {
+        for (const id of currentIds) {
+          await supabaseConversationRepository.deleteThread(id);
+        }
+      } else {
+        await conversationRepository.clearAllThreads();
+      }
     } catch {
-      set({ storageError: "Unable to clear IndexedDB conversations." });
+      set({
+        storageError: isCloud
+          ? "Unable to clear cloud conversations."
+          : "Unable to clear IndexedDB conversations.",
+      });
     }
   },
 
