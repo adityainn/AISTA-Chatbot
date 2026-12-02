@@ -1,19 +1,18 @@
 # AISTA — Project Status
 
-**Active Milestone:** Milestone E — Engineering Audit, Optimization & MVP Readiness (`Implemented & Locally Verified — Awaiting Live .env.local Provider Verification`)
+**Active Milestone:** Milestone F — Authentication, Cloud Persistence, Distributed Quotas & User Management (`Code Implemented & Verified Locally — Supabase SQL Migrations Pending Dashboard Application`)
 
 ## Component Status Matrix
 
 | Area | Status | Notes |
 | :--- | :--- | :--- |
-| Next.js 16 App Router + TypeScript strict | Verified | `16.4.6` Turbopack + React `19.3.0`; `0` TS or ESLint errors |
-| Tailwind v4 + shadcn/ui + Dark/Light/System | Verified | Tested across 6 viewports (`1920px` to `390px`), reduced motion, WCAG AA landmarks |
-| Three-Area Shell & IndexedDB v2 Storage | Verified | `aista_workspace` v2 (`threads`, `drafts`, `thread_images`, `creations`), `QuotaExceededError` guard, deletion isolation |
-| Rich Rendering (Markdown/Shiki/KaTeX/Tables) | Verified | `React.memo` + Shiki token cache + `XSS` sanitization verified |
-| Groq Chat Adapter & System Prompt | Implemented · Pending Key | Unit/integration & SSE mock verified; awaits `GROQ_API_KEY` in `.env.local` for live acceptance |
-| Streaming `/api/chat` & `/api/health/models` | Verified (Local/Mock) | Real `/api/health/models` non-secret verified; live `/api/chat` awaits `.env.local` |
-| Multimodal Intent Router (`POST /api/intent`) | Verified (Unit + Route Rate Limit) | Fast-path + `40 RPM` rate guard verified; `openai/gpt-oss-20b` classifier tested with mocks, awaits live key |
-| Cloudflare Image Engine (`POST /api/images`) | Implemented · Pending Creds | Adapter, magic-byte validation, rollback quotas verified via tests; awaits Cloudflare `.env.local` creds |
-| Inline Chat Images, `/images` Studio & `/creations` | Verified (E2E Chromium + Mocks) | Progress states, cancel, retry, regenerate, sanitized downloads, lightbox, searchable gallery |
-| Security, Quotas & Production Guard | Verified (Local MVP Scope) | Origin check, allowlisting, `AISTA_ENABLE_PUBLIC_AI=false`; distributed quota/auth deferred to Milestone F |
-| Live Groq & Cloudflare Acceptance Suite | Blocked (No `.env.local`) | Zero secrets on disk (`NO_ENV_LOCAL`); user must configure `.env.local` before Milestone F |
+| Next.js 16 App Router + TypeScript strict | Verified | `16.4.6` Turbopack (`proxy.ts` + `cacheComponents: true` `<Suspense>`), `0` TS or ESLint errors |
+| Live Groq Chat & Streaming (`openai/gpt-oss-120b`) | Verified Live | Verified across 5 live prompts + context + Markdown/code/tables + stream abort (`1.27s`–`2.5s`) |
+| Live Cloudflare Image & Multimodal Continuity | Verified Live | Verified live astronaut (`3.16s`) + black hole continuity (`2.04s`), preview, download, reload |
+| Supabase Auth Infrastructure & Interfaces (F1–F2) | Verified Locally & Auth Health Live | `/auth/v1/settings` `200`; `/login`, `/signup`, `/forgot-password`, `/reset-password`, `src/proxy.ts` |
+| PostgreSQL Schema & RLS Migrations (F3–F4) | Authored · Pending Dashboard Apply | `supabase/migrations/202612030001_*.sql` & `0002_*.sql` ready; live DB currently `PGRST205` (unapplied) |
+| Cloud Conversation Sync & Guest Import (F5–F6) | Verified (Code + API + Mocks) | `SupabaseConversationRepository`, `GuestImportDialog`, idempotent `import_batches`, cross-account isolation |
+| Private Cloud Image Storage (F7) | Verified (Code + API + Security) | Private `creations` bucket helpers, `15 MB`/magic-byte validation, signed URL renewal, `100 MB` user quota |
+| Upstash Distributed Quotas & Reconciliation (F8) | Verified Live & Unit Tested | Live `SET/GET/DEL`, `@upstash/ratelimit`, concurrency `incr`/`decr`, fail-closed production check |
+| User Settings & Account Deletion (F9) | Verified (Code + API + Protected Route) | Protected `/settings` 4-tab UI, JSON data export, `Usage & Quotas` dashboard, `POST /api/account/delete` |
+| Public AI Access Guard | Verified (`AISTA_ENABLE_PUBLIC_AI=false`) | Public production AI endpoints remain disabled (`HTTP 403`) until public launch review |

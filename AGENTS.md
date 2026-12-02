@@ -23,16 +23,19 @@ All AI coding agents and contributors **must read this file before modifying any
 
 Keep clean boundaries across all layers:
 
-- `src/app/` — Next.js App Router pages, layouts, and HTTP Route Handlers (`/api/*`).
-- `src/components/` — Pure UI components (brand, theme, UI primitives, future chat/image views). **Never import provider SDKs or server env configs into client components.**
-- `src/types/` — Shared multimodal domain contracts (`UnifiedMessage`, `ConversationThread`, `StreamEvent`, `UsageMetadata`).
+- `src/app/` — Next.js App Router pages (`/`, `/images`, `/creations`, `/explore`, `/library`, `/login`, `/signup`, `/forgot-password`, `/reset-password`, `/settings`), layouts, auth callbacks (`/auth/*`), and HTTP Route Handlers (`/api/*`).
+- `src/proxy.ts` — Next.js 16 Proxy convention handling Supabase SSR session cookie refresh and protected-route guards.
+- `src/components/` — Pure UI components (auth, settings, shell, chat, images, theme, UI primitives). **Never import provider SDKs or server env configs into client components.**
+- `src/types/` — Shared multimodal domain contracts (`UnifiedMessage`, `ConversationThread`, `StreamEvent`, `UsageMetadata`, `AuthenticatedUser`, `UserPreferences`, `AccountUsageSummary`).
 - `src/lib/ai/config.ts` — Server-only Zod-validated environment configuration.
 - `src/lib/ai/registry/` — Catalog of real third-party models and verified capabilities. Expose **only** configured models. Never misrepresent third-party models as proprietary AISTA foundation models.
 - `src/lib/ai/providers/chat/` — `ChatProvider` abstraction + provider adapters (`groq.adapter.ts`).
 - `src/lib/ai/providers/image/` — `ImageProvider` abstraction + provider adapters (`cloudflare.adapter.ts`).
 - `src/lib/ai/router/` — Multimodal intent router contracts (`chat`, `image_generation`, `clarify`).
-- `src/lib/security/` — Zod schemas, payload/context limits, rate limiting, and endpoint access guards.
-- `src/lib/persistence/` & `src/lib/storage/` — Repository abstractions (`IndexedDB` locally, extensible to `Supabase` later).
+- `src/lib/supabase/` — Browser/server Supabase SSR clients, `getUser()` server identity DAL, and RLS-backed cloud persistence/private Storage helpers.
+- `src/lib/security/` — Zod schemas, payload/context limits, Upstash Redis distributed rate limiting & reconciliation (`distributed-quota.ts`), and endpoint access guards.
+- `src/lib/persistence/` & `src/lib/storage/` — Dual repositories (`IndexedDB` guest workspace + `Supabase` cloud DB & private storage) with consent-based guest migration.
+- `supabase/migrations/` — Version-controlled PostgreSQL schema, RLS policies, and private `creations` bucket definitions.
 
 ## 3. Coding Standards
 
@@ -49,7 +52,7 @@ Keep clean boundaries across all layers:
 
 ## 4. Security Boundaries
 
-- **Server-Only Secrets:** `GROQ_API_KEY`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` must **never** use `NEXT_PUBLIC_`, must **never** be logged or printed, and must **never** be committed.
+- **Server-Only Secrets:** `GROQ_API_KEY`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `UPSTASH_REDIS_REST_TOKEN`, `SUPABASE_SECRET_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` must **never** use `NEXT_PUBLIC_`, must **never** be logged or printed, and must **never** be committed.
 - **Git Exclusions:** `.env.local` and `.env*` (except `.env.example`) remain excluded in `.gitignore`.
 - **Untrusted Inputs:** Validate all route payloads with Zod, sanitize Markdown rendering, and enforce timeouts and cancellation (`AbortSignal`).
 - **Public Access Guard:** Keep `AISTA_ENABLE_PUBLIC_AI=false` until authentication, rate limiting, content moderation, and spending/quota protections are implemented and approved.

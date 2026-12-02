@@ -2,6 +2,17 @@
 
 All notable milestone changes to AISTA are documented in this file.
 
+## [0.6.0] - 2026-12-03 (Milestone F — Authentication, Cloud Persistence & Distributed Quotas)
+
+### Added & Verified
+- **Supabase SSR Authentication & Next.js 16 Proxy (`src/lib/supabase/`, `src/proxy.ts`, `/auth/callback`, `/auth/signout`, `/api/auth/session`):** Cookie-backed session refresh via `@supabase/ssr`, server-side `getUser()` identity verification (`401` on unauthorized API access), open-redirect sanitization (`sanitizeRedirectPath`), and `cacheComponents: true` `<Suspense>` boundaries.
+- **Authentication Interfaces (`/login`, `/signup`, `/forgot-password`, `/reset-password`):** Minimalist AISTA dark/light UI, Zod password checklist & validation, email verification / resend flow, password recovery/reset, `UserProfileMenu`, and responsive mobile navigation.
+- **PostgreSQL Schema, RLS & Private Storage Migrations (`supabase/migrations/`):** Created versioned migrations for `profiles`, `user_preferences`, `conversations`, `messages`, `creations`, `usage_events`, and `import_batches` with strict RLS ownership policies, immutable client usage restrictions, `delete_own_account()`, and private `creations` Storage bucket policies. *(Pending Supabase Dashboard SQL execution because `.env.local` intentionally omits DB admin secrets.)*
+- **Cloud Persistence, Guest Migration & Private Storage:** Added `SupabaseConversationRepository`, `SupabaseCreationStorage`, `/api/conversations/**`, `/api/creations/**` (with short-lived signed URLs, automatic renewal via `ResilientImage`, Blob downloads, and `100 MB` quota check), `GuestImportDialog`, and `/api/import` with idempotent duplicate protection and cross-account cache clearing.
+- **Upstash Redis Distributed Quotas & Usage Reconciliation (`src/lib/security/distributed-quota.ts`):** Integrated `@upstash/redis` and `@upstash/ratelimit` for per-user/global RPM limits, daily caps (`00:00 UTC`), atomic concurrency slots, idempotent token/Neuron reconciliation, and fail-closed production enforcement.
+- **Account & Workspace Management (`/settings`, `/api/account/*`, `/api/preferences`, `/api/usage`):** Protected 4-tab Settings interface for Profile/Password management, synced Theme/Model preferences, Guest migration, JSON Data Export, Account Deletion (`"DELETE MY ACCOUNT"` confirmation + storage cleanup), and live Usage & Quota telemetry.
+- **Live F0 & Regression Verification:** Verified live Groq streaming (`1.27s`–`2.5s`), live Cloudflare `FLUX.1 [schnell]` generation (`2.04s`–`3.24s`), black-hole multimodal continuity, Supabase Auth `/auth/v1/settings` (`200`), and live Upstash Redis rate limiting & read/write checks.
+
 ## [0.5.0] - 2026-12-02 (Milestone E — Engineering Audit, Optimization & MVP Readiness)
 
 ### Added & Refined

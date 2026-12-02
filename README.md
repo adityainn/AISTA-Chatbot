@@ -4,14 +4,15 @@
 
 AISTA is a minimalist, high-speed multimodal AI platform built with Next.js App Router, TypeScript, Tailwind CSS, `shadcn/ui`, and the Vercel AI SDK, uniting real-time streaming Groq conversations with real Cloudflare Workers AI image generation inside the same conversation and in a dedicated studio.
 
-> **Current Status:** **Milestone E — Engineering Audit, Optimization & MVP Readiness** is complete on the local codebase (verified across ESLint, strict TypeScript, 9 Vitest suites, production Next.js build, security/XSS/rate-limit audits, and 9 Chromium Playwright checks across 6 responsive viewports). **Live Groq and Cloudflare provider verification remains gated until `.env.local` credentials (`GROQ_API_KEY`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`) are configured.**
+> **Current Status:** **Milestone F — Authentication, Cloud Persistence, Distributed Quotas & User Management** is implemented across local code, API routes, SQL migrations, Playwright E2E, and Vitest suites. **Live Groq chat, Cloudflare Workers AI image generation, Multimodal continuity, Supabase Auth health, and Upstash Redis distributed rate limiting passed live checks.** Versioned SQL migrations under `supabase/migrations/` remain **ready for Dashboard SQL Editor execution** so cloud tables, RLS policies, and authenticated end-to-end cloud screenshots can be activated on the Supabase project.
 
 ## Technology Stack
 
-- **Framework & UI:** Next.js `16.4.6` (App Router, Turbopack), React `19.3.0`, TypeScript `5` (`strict: true`), Tailwind CSS `4.3.3`, `shadcn/ui`, `lucide-react`, `next-themes`
+- **Framework & UI:** Next.js `16.4.6` (App Router, Turbopack, `proxy.ts`), React `19.3.0`, TypeScript `5` (`strict: true`), Tailwind CSS `4.3.3`, `shadcn/ui`, `lucide-react`, `next-themes`
 - **AI & Multimodal Orchestration:** Vercel AI SDK (`ai`, `@ai-sdk/react`, `@ai-sdk/groq`), Groq (`openai/gpt-oss-120b`, `openai/gpt-oss-20b`), Cloudflare Workers AI REST API (`@cf/black-forest-labs/flux-1-schnell`, `@cf/leonardo/lucid-origin`), `zod`
+- **Auth, Cloud DB, Storage & Quotas:** `@supabase/supabase-js`, `@supabase/ssr`, Supabase PostgreSQL + RLS + Private Storage, Upstash Redis (`@upstash/redis`, `@upstash/ratelimit`)
 - **Rendering & State:** `react-markdown`, `remark-gfm`, `remark-math`, `rehype-katex`, `katex`, `shiki`, `zustand`
-- **Local Persistence & Testing:** Browser IndexedDB v2 (`Blobs` + `URL.createObjectURL`), ESLint `9`, Vitest `5.1.2`, `fake-indexeddb`, Playwright `1.65.2`
+- **Persistence & Testing:** Dual `IndexedDB v2` (Guest) + `Supabase` (Authenticated Cloud), ESLint `9`, Vitest `5.1.2`, `fake-indexeddb`, Playwright `1.65.2`
 
 ## Architecture Overview
 
@@ -56,12 +57,14 @@ Next.js Route Handlers (Server-Only: src/app/api/)
    ```bash
    npm install
    ```
-2. **Configure provider credentials locally in `.env.local`:**
+2. **Configure provider & cloud credentials locally in `.env.local`:**
    ```bash
    cp .env.example .env.local
    ```
-   Set `GROQ_API_KEY`, `CLOUDFLARE_ACCOUNT_ID`, and `CLOUDFLARE_API_TOKEN` in `.env.local` (never commit `.env.local`).
-3. **Run the development server:**
+   Set `GROQ_API_KEY`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `UPSTASH_REDIS_REST_URL`, and `UPSTASH_REDIS_REST_TOKEN` in `.env.local` (never commit `.env.local`; keep `AISTA_ENABLE_PUBLIC_AI=false`).
+3. **Apply Supabase SQL Migrations (Required for Cloud DB & Storage):**
+   Run [`supabase/migrations/202612030001_milestone_f_schema.sql`](./supabase/migrations/202612030001_milestone_f_schema.sql) and [`supabase/migrations/202612030002_milestone_f_rls_and_storage.sql`](./supabase/migrations/202612030002_milestone_f_rls_and_storage.sql) in Supabase Dashboard -> **SQL Editor**, and add `http://localhost:3000/auth/callback` under **Authentication -> URL Configuration**.
+4. **Run the development server:**
    ```bash
    npm run dev
    ```
@@ -107,8 +110,14 @@ The screenshots below were captured live from `http://localhost:3000` using Play
 - [docs/DESIGN_SYSTEM.md](./docs/DESIGN_SYSTEM.md) — Color tokens, typography, accessibility
 - [docs/PROVIDER_STRATEGY.md](./docs/PROVIDER_STRATEGY.md) — Free-tier verification, Neuron pricing & limits
 - [docs/SECURITY.md](./docs/SECURITY.md) — Key isolation, image validation, quota guards, public guard
-- [docs/ROADMAP.md](./docs/ROADMAP.md) — Milestones A–E plan
+- [docs/ROADMAP.md](./docs/ROADMAP.md) — Milestones A–G plan
 - [docs/PROJECT_STATUS.md](./docs/PROJECT_STATUS.md) — Verified milestone progress
+- [docs/DATABASE_SCHEMA.md](./docs/DATABASE_SCHEMA.md) — Supabase PostgreSQL tables, RLS & migration guide
+- [docs/AUTHENTICATION.md](./docs/AUTHENTICATION.md) — Supabase SSR auth, `proxy.ts` & callback flows
+- [docs/CLOUD_PERSISTENCE.md](./docs/CLOUD_PERSISTENCE.md) — Cloud sync, private storage & guest migration
+- [docs/RATE_LIMITING.md](./docs/RATE_LIMITING.md) — Upstash Redis distributed quotas & accounting
+- [docs/MILESTONE_F_REPORT.md](./docs/MILESTONE_F_REPORT.md) — Milestone F verification & security report
 - [docs/demo/DEMO_GUIDE.md](./docs/demo/DEMO_GUIDE.md) — Project demonstration guide and setup walkthrough
 - [docs/demo/SCREENSHOT_INDEX.md](./docs/demo/SCREENSHOT_INDEX.md) — 14-figure screenshot catalogue and capture status
+- [docs/screenshots/milestone-f/README.md](./docs/screenshots/milestone-f/README.md) — Milestone F screenshot verification index
 - [CHANGELOG.md](./CHANGELOG.md) — Release and milestone log

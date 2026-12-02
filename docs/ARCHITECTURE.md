@@ -6,27 +6,33 @@ AISTA separates browser UI, HTTP boundaries, multimodal orchestration, providers
 
 ```text
 Browser UI (Client Components)
-  ├── ThemeProvider / ThemeToggle
-  ├── Layout Shell (WorkspaceShell, AppSidebar, RightPanel, Modals)
+  ├── ThemeProvider / AuthProvider / ThemeToggle
+  ├── Auth Interfaces (/login, /signup, /forgot-password, /reset-password)
+  ├── Layout Shell (WorkspaceShell, AppSidebar, RightPanel, UserProfileMenu, GuestImportDialog)
   ├── Chat Workspace (WelcomeScreen, ActiveChatSession, memoized MessageItem, GeneratedImageMessage, ImageLightbox)
   ├── Lazy DynamicCodeBlock (shiki/bundle/web codeToTokens via next/dynamic + bounded token cache)
-  └── AI Images Studio & MasonryGallery (/images, /creations, /explore, /library)
+  └── AI Images Studio, Gallery & Protected Account Settings (/images, /creations, /explore, /library, /settings)
           │
-          ▼  (multimodal-client.ts & DefaultChatTransport)
-Next.js App Router Route Handlers (Server-Only)
-  ├── POST /api/intent        (MultimodalIntentRouter + 40 RPM limiter)
-  ├── POST /api/chat          (Vercel AI SDK streamText + toUIMessageStreamResponse)
-  ├── POST /api/images        (CloudflareImageAdapter + strict image signature validator)
-  └── GET  /api/health/models (Dynamic non-secret readiness & quota status via connection())
+          ▼  (Next.js 16 src/proxy.ts SSR Cookie Refresh & Optimistic Protection)
+Next.js App Router Route Handlers (Server-Only Auth + Request Validation)
+  ├── POST /api/intent                  (MultimodalIntentRouter + Upstash distributed RPM)
+  ├── POST /api/chat                    (Vercel AI SDK streamText + GroqChatAdapter + Upstash + Usage Events)
+  ├── POST /api/images                  (CloudflareImageAdapter + magic-byte validation + Upstash + Usage Events)
+  ├── GET  /api/health/models           (Non-secret readiness & quota backend telemetry)
+  ├── /api/auth/session, /auth/*        (Supabase SSR getUser() session verification & callbacks)
+  ├── /api/conversations/**             (SupabaseConversationRepository backend, RLS-protected)
+  ├── /api/creations/**                 (Private Storage upload, signed URLs, & streaming downloads)
+  ├── /api/import & /api/preferences    (Idempotent guest migration batches & synced user preferences)
+  └── /api/usage & /api/account/**      (Upstash + DB usage analytics, JSON export, & auditable deletion)
           │
           ▼
-AI Orchestration, Persistence & Security Layer (src/lib/)
-  ├── Security Guards, Shared Route Helpers, Image Safety & Rate Limiters (src/lib/security/)
-  ├── AISTA System Intelligence (src/lib/ai/prompts/system-prompt.ts)
-  ├── Chronological Context Budget Manager (src/lib/ai/context/context-manager.ts)
-  ├── Model & Style Registry (src/lib/ai/registry/models.ts)
+Persistence, Cloud Infrastructure & Security Layer (src/lib/)
+  ├── Supabase SSR Auth, Cloud Store, Private Storage Bucket (`creations`) & SQL Migrations (`supabase/migrations/`)
+  ├── Upstash Redis Distributed Quotas, Atomic Concurrency & Idempotent Reconciliation (`src/lib/security/distributed-quota.ts`)
+  ├── Security Guards, Image Safety & Schema Validation (`src/lib/security/`, `src/lib/validation/`)
+  ├── AISTA System Intelligence, Chronological Context Budget Manager & Model Registry (`src/lib/ai/`)
   ├── Providers (GroqChatAdapter via @ai-sdk/groq, CloudflareImageAdapter via Workers AI REST)
-  └── IndexedDB v2 Workspace Storage (`threads`, `drafts`, `thread_images`, `creations`)
+  └── Dual Client Storage: IndexedDB v2 Guest Mode (`aista_workspace`) + Authenticated Cloud Mode (`Supabase*`)
 ```
 
 ## 2. Multimodal Routing & Blob Storage Lifecycle
