@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { WorkspaceShell } from "@/components/shell/workspace-shell";
 import { ThemeProvider } from "@/components/theme/theme-provider";
+import { getProviderReadiness } from "@/lib/ai/config";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -32,6 +34,8 @@ export const viewport: Viewport = {
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
+  const readiness = getProviderReadiness();
+
   return (
     <html
       lang="en"
@@ -39,7 +43,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       suppressHydrationWarning
     >
       <body className="min-h-full bg-background font-sans text-foreground antialiased">
-        <ThemeProvider>{children}</ThemeProvider>
+        <ThemeProvider>
+          <WorkspaceShell readiness={readiness}>{children}</WorkspaceShell>
+        </ThemeProvider>
       </body>
     </html>
   );

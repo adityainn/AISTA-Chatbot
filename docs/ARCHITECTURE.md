@@ -7,10 +7,13 @@ AISTA uses a Next.js App Router modular monolith so frontend UI, server orchestr
 ```text
 Browser UI (Client Components)
   ├── ThemeProvider / ThemeToggle
-  ├── [Milestone B] Layout Shell, Sidebar, Welcome, Composer, Message List
-  └── [Milestone D] AI Images Studio & My Creations Gallery
+  ├── Layout Shell (WorkspaceShell, AppSidebar, RightPanel, Modals)
+  ├── Chat Workspace (WelcomeScreen, PromptComposer, MessageItem, MarkdownRenderer)
+  ├── Lazy DynamicCodeBlock (shiki/bundle/web codeToTokens via next/dynamic)
+  └── AI Images Studio & MasonryGallery (/images, /creations, /explore, /library)
           │
-          ▼  (HTTP JSON / Streaming UI Protocol — No Provider SDK types in UI)
+          ▼  (Local Persistence via Zustand + IndexedDbConversationRepository)
+          │  (Milestone C/D HTTP Streaming & Generation — No Provider SDK types in UI)
 Next.js App Router API Routes (Server-Only)
   ├── [Milestone C] POST /api/chat
   └── [Milestone D] POST /api/images
